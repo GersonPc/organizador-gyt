@@ -1,6 +1,6 @@
 # Organizador GyT
 
-Aplicación de navegador para ordenar fotografías de certificadoras y descargar un ZIP por agencia. Las fotos y el PDF se procesan localmente; no se envían a un servidor ni se guardan en una base de datos. Las imágenes conservan sus bytes originales.
+Aplicación de navegador para ordenar fotografías de certificadoras y descargar un ZIP por agencia. En el organizador manual, las fotos y el PDF se procesan en el dispositivo. Las imágenes conservan sus bytes originales.
 
 La boleta del primer paso se usa solo para leer las cajas y sus identificadores; no se incluye en el ZIP. Las fotografías de cada estación se guardan en su carpeta correspondiente (`CAJA 1`, `CAJA 2`, `CAJA AUTOBANCO`, etc.), directamente dentro del ZIP. El ZIP conserva el nombre `AGENCIA [código] [nombre]`, sin una carpeta adicional de agencia dentro; las fotografías conservan la caja y la IP en su nombre. Las imágenes de cableado se guardan en la carpeta `CABLEADO`, con nombres `1`, `2`, `3`, etc., y su extensión original (por ejemplo, `1.jpg`, `2.heic`). Los tres documentos opcionales (boleta firmada, informe firmado e informe en Word) permanecen en la raíz con su nombre original. Si falta algún documento, un aviso permite continuar al pulsar Aceptar.
 
@@ -13,6 +13,16 @@ La lectura reconstruye las filas según la posición del texto en cada página, 
 Las cajas con nombre se conservan aunque no tengan IP ni hostname, incluyendo `CAJA 10` o `CAJA ADMAC`. Cada una permite cargar sus fotografías y las guarda en su propia carpeta. Si falta la IP, se omite todo el segmento `_IP_…` del nombre: por ejemplo, `CAJA 10/Caja10 Fotografia Certificadora.jpg`. Los campos vacíos mantienen su posición para no desplazar los datos de las cajas siguientes. Las observaciones al final de la boleta no se interpretan como estaciones.
 
 Los datos faltantes, las fotos incompletas y los nombres repetidos se muestran en un aviso antes de la descarga; no deshabilitan el botón. Las correcciones de datos también se indican dentro del panel de edición de cada estación. El usuario puede corregirlos o elegir «Descargar de todas formas» para incluir los archivos disponibles. Si faltan datos de agencia, el ZIP usa `SIN CODIGO` o `SIN NOMBRE`. Los archivos con nombres repetidos reciben un sufijo `(2)`, `(3)`, etc., antes de la extensión para conservarlos todos sin sobrescribirlos.
+
+## Organizador automático
+
+Abre el **Organizador automático** desde la misma página e ingresa la contraseña de ocho caracteres. El teléfono y la computadora muestran los mismos tres lotes guardados. Cada lote se crea al leer una boleta y se identifica con el nombre de la agencia. **Editar** abre el lote para agregar, quitar o reasignar archivos. **Eliminar** quita el lote y sus archivos del almacenamiento activo.
+
+Usa el mismo cuadro para fotos, PDFs y Word. También puedes arrastrar una carpeta. Si una imagen ya está en el lote, se omite antes de transferirla, incluso si cambió de nombre. El sistema usa los nombres, las carpetas, los códigos de las etiquetas y el texto legible para asignar los archivos. Cuando identifica la serie y el inventario en fotos distintas, abre cinco espacios en esa caja. En casos dudosos puedes elegir **Usar 5 fotos** y asignar cada imagen desde **Revisar archivos**. **Vista frontal en varias cajas** permite reutilizar una frontal. El ZIP conserva el contenido original de los archivos.
+
+Cada lote admite hasta **120 MB**. Cada imagen admite hasta **4 MB** y cada documento hasta **10 MB**. El total incluye las fotos de certificadoras, el cableado y los documentos de entrega. El análisis y el ZIP se procesan en el navegador. Después de iniciar la descarga, la página permite conservar el lote o eliminarlo cuando el ZIP esté guardado.
+
+El almacenamiento compartido usa un Durable Object con SQLite. Para habilitar el acceso, configura el secreto `LOT_PASSWORD` de ocho caracteres en Cloudflare. Para probar localmente, define `LOT_PASSWORD` en `.dev.vars`, ejecuta `npm run build:cloudflare` y después `npx wrangler dev --local`. El almacenamiento local de Wrangler es independiente del sitio publicado.
 
 ## Desarrollo para Cloudflare
 
@@ -27,18 +37,9 @@ npm run dev:cloudflare
 
 La interfaz compartida está en `app/page.tsx`, las reglas de nombres y lectura de datos en `app/organizer.ts`, y los estilos en `app/globals.css`.
 
-## Publicar en Cloudflare Workers Static Assets
+## Publicar desde GitHub
 
-```sh
-npx wrangler login
-npm run deploy:cloudflare
-```
-
-Solo se publica `dist-cloudflare`, generado con Vite. No se necesitan secretos de aplicación, servidor, D1 ni R2. `wrangler.jsonc` contiene el identificador de la cuenta de destino (no es una contraseña ni un token). No subas credenciales, boletas ni fotos al repositorio.
-
-## Conexión GitHub → Cloudflare
-
-La publicación automática está conectada al repositorio `GersonPc/organizador-gyt` mediante Cloudflare Workers Builds con esta configuración:
+Sube primero los cambios a `main` en `GersonPc/organizador-gyt`. Cloudflare Workers Builds los compila y publica automáticamente.
 
 - Rama de producción: `main`.
 - Directorio raíz: raíz del repositorio.
@@ -46,6 +47,8 @@ La publicación automática está conectada al repositorio `GersonPc/organizador
 - Comando de despliegue: `npx wrangler deploy --config wrangler.jsonc`.
 - Node.js: 22.13 o posterior.
 
-Un `git push origin main` inicia la publicación. Editar archivos en una computadora, o descargarlos como ZIP, no actualiza por sí solo el sitio. Antes de trabajar desde otra computadora, ejecutar `git pull --ff-only`.
+Después del `git push origin main`, verifica el check `Workers Builds: organizador-gyt` en el commit de GitHub. Antes de trabajar desde otra computadora, ejecuta `git pull --ff-only`.
+
+El despliegue incluye `dist-cloudflare`, generado con Vite, y el Worker que sincroniza los lotes mediante un Durable Object. Mantén las credenciales en Cloudflare y las boletas y fotos en el Organizador.
 
 Los comandos originales `dev`, `build` y `start`, y la configuración de Sites se conservan para compatibilidad con el alojamiento anterior; no son los comandos de compilación de Cloudflare.

@@ -1,15 +1,15 @@
 'use client';
 
 import { ChangeEvent, DragEvent, useEffect, useMemo, useRef, useState } from 'react';
+import AgencyLots from './agency-lots';
+import { downloadArchive } from './download-archive';
+import { readReceipt } from './receipt';
 import type { RequiredPhotoRole, StationPhotoFiles } from './organizer';
-import { pdfPageText } from './pdf-text';
-import { addDocumentsToZip, blankDocuments, DOCUMENT_SLOTS, documentFileError, planDocumentsForZip } from './documents';
+import { blankDocuments, DOCUMENT_SLOTS, documentFileError, planDocumentsForZip } from './documents';
 import type { DocumentFiles, DocumentRole } from './documents';
 import {
   agencyFolderName,
-  addPhotosToZip,
   stationNeedsPhotos,
-  parseBoletaText,
   planPhotosForZip,
   photoOutputName,
   photoRoleLabel,
@@ -188,6 +188,13 @@ function FileSlot({
 }
 
 export default function Home() {
+  const [lotsOpen, setLotsOpen] = useState(false);
+  useEffect(() => {
+    const update = () => setLotsOpen(window.location.hash.startsWith('#lotes'));
+    update();
+    window.addEventListener('hashchange', update);
+    return () => window.removeEventListener('hashchange', update);
+  }, []);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [agencyCode, setAgencyCode] = useState('');
   const [agencyName, setAgencyName] = useState('');
@@ -255,16 +262,7 @@ export default function Home() {
     setReviewOpen(false);
 
     try {
-      const pdfjs = await import('pdfjs-dist');
-      pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
-      const document = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-      const pageTexts: string[] = [];
-      for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
-        const page = await document.getPage(pageNumber);
-        const content = await page.getTextContent();
-        pageTexts.push(pdfPageText(content.items));
-      }
-      const parsed = parseBoletaText(pageTexts.join('\n'), file.name);
+      const parsed = await readReceipt(file);
       setAgencyCode(parsed.agencyCode);
       setAgencyName(parsed.agencyName);
       const withCertificadora = parsed.stations.filter(stationNeedsPhotos);
@@ -399,23 +397,7 @@ export default function Home() {
     setProgress(0);
     setMessage('Preparando el ZIP sin modificar los archivos originales…');
     try {
-      const JSZip = (await import('jszip')).default;
-      const zip = new JSZip();
-      await addDocumentsToZip(zip, documents);
-      await addPhotosToZip(zip, stations, cableFiles);
-
-      const blob = await zip.generateAsync(
-        { type: 'blob', compression: 'STORE', streamFiles: true },
-        ({ percent }) => setProgress(Math.round(percent)),
-      );
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `${outputName}.zip`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      await downloadArchive(outputName, stations, cableFiles, documents, setProgress);
       setProgress(100);
       setMessage('ZIP generado correctamente, con las fotografías en la carpeta de cada caja. Los archivos conservaron su contenido original y los documentos adjuntos conservaron sus nombres.');
     } catch (error) {
@@ -437,15 +419,16 @@ export default function Home() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className="hidden rounded-full border border-[#b8dbc9] bg-[#edf8f2] px-3 py-1.5 text-xs font-semibold text-[#17663f] md:inline-flex">Privado · Sin base de datos</span>
-            {pdfFile && (
+            <a href={lotsOpen ? '#' : '#lotes'} className="rounded-lg border border-[#d8d6cf] bg-white px-3 py-2 text-sm font-bold hover:bg-[#f7f6f2]">{lotsOpen ? 'Organizador manual' : 'Organizador automático'}</a>
+            {!lotsOpen && pdfFile && (
               <button type="button" onClick={reset} className="rounded-lg border border-[#d8d6cf] bg-white px-3 py-2 text-xs font-bold hover:bg-[#f7f6f2]">Nueva agencia</button>
             )}
           </div>
         </div>
       </header>
 
-      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-7 sm:py-10">
+      {lotsOpen && <AgencyLots />}
+      <div hidden={lotsOpen} className="mx-auto max-w-7xl px-4 py-8 sm:px-7 sm:py-10">
         <div className="mb-8 grid gap-6 lg:grid-cols-[1fr_420px] lg:items-end">
           <div>
             <p className="mb-3 text-xs font-black uppercase tracking-[0.18em] text-[#d7193f]">Etapa 1 · Preparar agencia</p>

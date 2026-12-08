@@ -71,6 +71,7 @@ export type ParsedBoleta = {
   agencyName: string;
   stations: ParsedStation[];
   warnings: string[];
+  receiptDate?: import('./receipt-date.ts').ReceiptDate;
 };
 
 export function hasCertificadora(station: Pick<ParsedStation, 'serial' | 'datamatrix'>) {
@@ -324,6 +325,7 @@ export function planPhotosForZip(
   stations: ExportStation[],
   cableFiles: File[],
   reservedNames: string[] = [],
+  cableFolder = 'CABLEADO',
 ) {
   const entries: { name: string; file: File }[] = [];
   const warnings: string[] = [];
@@ -342,12 +344,12 @@ export function planPhotosForZip(
       if (file) addEntry(`${stationParts(label).folder}/${photoOutputName(label, station.ip, role, file.name, station.separateIdentifiers)}`, file);
     }
   }
-  cableFiles.forEach((file, index) => addEntry(`CABLEADO/${index + 1}${extensionOf(file.name)}`, file));
+  cableFiles.forEach((file, index) => addEntry(`${cableFolder}/${index + 1}${extensionOf(file.name)}`, file));
   return { entries, warnings };
 }
 
-export async function addPhotosToZip(zip: JSZip, stations: ExportStation[], cableFiles: File[]) {
-  const plan = planPhotosForZip(stations, cableFiles, Object.keys(zip.files));
+export async function addPhotosToZip(zip: JSZip, stations: ExportStation[], cableFiles: File[], cableFolder?: string) {
+  const plan = planPhotosForZip(stations, cableFiles, Object.keys(zip.files), cableFolder);
   for (const { name, file } of plan.entries) {
     zip.file(name, await file.arrayBuffer(), { binary: true, compression: 'STORE', createFolders: true });
   }
