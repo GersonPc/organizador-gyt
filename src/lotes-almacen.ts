@@ -1,10 +1,10 @@
 import { DurableObject } from 'cloudflare:workers';
 import { timingSafeEqual } from 'node:crypto';
 import {
-  LOT_API, LOT_FILE_ID, LOT_LIMIT, LOT_MAX_BYTES, MIB, lotFileError, lotImageType, sourceFolder,
+  LOT_API, LOT_FILE_ID, LOT_LIMIT, LOT_MAX_BYTES, MIB, editLotReceipt, lotFileError, lotImageType, sourceFolder,
 } from '../app/lot-data.ts';
-import type { Lot, LotFile, LotPhotoCount, LotSummary } from '../app/lot-data.ts';
-import { organizeSavedLot, PHOTO_ANALYSIS_VERSION } from '../app/lot-analysis.ts';
+import type { Lot, LotDataEdit, LotFile, LotPhotoCount, LotReceipt, LotSummary } from '../app/lot-data.ts';
+import { organizeSavedLot, PHOTO_ANALYSIS_VERSION, preservePhotoAssignments } from '../app/lot-analysis.ts';
 import type { ManualDestination, Observation } from '../app/lot-analysis.ts';
 import type { ParsedBoleta } from '../app/organizer.ts';
 import { validReceiptDate } from '../app/receipt-date.ts';
@@ -73,6 +73,16 @@ function validReceipt(value: unknown): value is ParsedBoleta {
 
 function validIndex(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < 200;
+}
+
+function validDataEdit(value: unknown): value is LotDataEdit {
+  if (!value || typeof value !== 'object') return false;
+  const edit = value as Partial<LotDataEdit>;
+  if (edit.kind === 'agency') return serialText(edit.fields?.agencyCode) && serialText(edit.fields?.agencyName);
+  if (edit.kind !== 'station' || !validIndex(edit.index) || !edit.fields) return false;
+  const { label, ip, serial, datamatrix } = edit.fields;
+  return serialText(label) && Boolean(label.trim()) && serialText(label.trim().toUpperCase())
+    && serialText(ip) && serialText(serial) && serialText(datamatrix);
 }
 
 function validAssignment(value: unknown): value is ManualDestination {
@@ -215,6 +225,7 @@ export class LotesAlmacen extends DurableObject<Env> {
     if (!id || !LOT_FILE_ID.test(id) || extra.length) return missing();
     if (path.length === 1) {
       if (method === 'GET') return this.getLot(id);
+      if (method === 'PATCH') return this.saveLotData(id, request);
       if (method === 'DELETE') return this.deleteLot(id, request.headers.get('If-Match'));
     }
     if (path.length === 2 && section === 'analisis' && method === 'PATCH') return this.saveAnalysis(id, request);
@@ -252,7 +263,9 @@ export class LotesAlmacen extends DurableObject<Env> {
     if (!validReceipt(data?.receipt) || !serialText(data?.referenceName) || !data.referenceName) {
       return error('No se pudieron validar los datos de la boleta.', 400);
     }
-    const { receipt, referenceName } = data;
+    const { referenceName } = data;
+    const { agencyCode, agencyName, stations, warnings, receiptDate } = data.receipt;
+    const receipt = { agencyCode, agencyName, stations, warnings, receiptDate };
     const id = crypto.randomUUID();
     const inserted = this.sql.exec(`
       INSERT INTO lots (id, receipt, reference_name, agency_code, agency_name, changed_at)
@@ -271,12 +284,41 @@ export class LotesAlmacen extends DurableObject<Env> {
   }
 
   private lotData(row: SavedLotRow) {
-    const receipt = JSON.parse(row.receipt) as ParsedBoleta;
-    const files = this.sql.exec<SavedFileRow>('SELECT * FROM files WHERE lot_id = ? AND ready = 1 ORDER BY started_at, id', row.id).toArray().map(listedFile);
-    const modes = this.sql.exec<{ station: number; count: LotPhotoCount }>('SELECT station, count FROM photo_modes WHERE lot_id = ?', row.id).toArray();
-    const photoCounts = Object.fromEntries(modes.map(({ station, count }) => [station, count]));
-    const { status } = organizeSavedLot({ ...receipt, files, photoCounts });
-    return { receipt, files, photoCounts, summary: summary(row, receipt, status) };
+    const receipt = JSON.parse(row.receipt) as LotReceipt;
+    const evidence = this.lotEvidence(row.id);
+    const { status } = organizeSavedLot({ ...receipt, ...evidence });
+    return { receipt, ...evidence, summary: summary(row, receipt, status) };
+  }
+
+  private lotEvidence(id: string) {
+    const files = this.sql.exec<SavedFileRow>('SELECT * FROM files WHERE lot_id = ? AND ready = 1 ORDER BY started_at, id', id).toArray().map(listedFile);
+    const modes = this.sql.exec<{ station: number; count: LotPhotoCount }>('SELECT station, count FROM photo_modes WHERE lot_id = ?', id).toArray();
+    return { files, photoCounts: Object.fromEntries(modes.map(({ station, count }) => [station, count])) };
+  }
+
+  private async saveLotData(id: string, request: Request) {
+    const edit = await readJson(request, 4096);
+    if (!validDataEdit(edit)) return error('Revisa los datos que deseas guardar.', 400);
+    const changed = this.ctx.storage.transactionSync(() => {
+      const [row] = this.rows(id);
+      if (!row) return missing();
+      if (request.headers.get('If-Match') !== String(row.revision)) {
+        return error('El lote cambió desde que abriste el editor. Vuelve a abrirlo para revisar los datos actuales.', 409);
+      }
+      const receipt = JSON.parse(row.receipt) as LotReceipt;
+      if (edit.kind === 'station' && !receipt.stations[edit.index]) return missing();
+      const updated = editLotReceipt(receipt, edit);
+      if (edit.kind === 'station') {
+        const observations = preservePhotoAssignments({ ...receipt, ...this.lotEvidence(id) }, updated);
+        for (const [fileId, observation] of observations) {
+          this.sql.exec('UPDATE files SET observation = ? WHERE lot_id = ? AND id = ?', JSON.stringify(observation), id, fileId);
+        }
+      }
+      this.sql.exec('UPDATE lots SET receipt = ?, agency_code = ?, agency_name = ? WHERE id = ?',
+        JSON.stringify(updated), updated.agencyCode, updated.agencyName, id);
+      this.touch(id);
+    });
+    return changed ?? this.getLot(id);
   }
 
   private async saveReceiptDate(id: string, request: Request) {
@@ -285,7 +327,7 @@ export class LotesAlmacen extends DurableObject<Env> {
     return this.ctx.storage.transactionSync(() => {
       const [row] = this.sql.exec<{ receipt: string }>('SELECT receipt FROM lots WHERE id = ?', id).toArray();
       if (!row) return missing();
-      const receipt = JSON.parse(row.receipt) as ParsedBoleta;
+      const receipt = JSON.parse(row.receipt) as LotReceipt;
       if (!receipt.receiptDate || (receipt.receiptDate.source === 'metadata' && date.source === 'service')) {
         const receiptDate = { date: date.date, source: date.source };
         this.sql.exec('UPDATE lots SET receipt = ? WHERE id = ?', JSON.stringify({ ...receipt, receiptDate }), id);

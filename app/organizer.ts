@@ -15,9 +15,10 @@ export type ExportStation = {
   files: StationPhotoFiles;
 };
 
-export function stationIssues(station: ExportStation) {
-  if (station.excluded) return [];
-  const issues: { field: 'label' | 'ip' | 'identifiers' | 'photos'; message: string }[] = [];
+type StationDataIssue = { field: 'label' | 'ip' | 'identifiers'; message: string };
+
+export function stationDataIssues(station: Pick<ExportStation, 'label' | 'ip' | 'serial' | 'datamatrix' | 'nameMissing'>) {
+  const issues: StationDataIssue[] = [];
   if (!cleanSegment(station.label, '') || station.nameMissing) {
     issues.push({ field: 'label', message: `No se identificó el nombre de la carpeta. Se usará ${stationParts(station.label).folder}; puedes escribir el nombre correcto.` });
   } else if (station.label.match(INVALID_WINDOWS_CHARS)) {
@@ -32,6 +33,12 @@ export function stationIssues(station: ExportStation) {
   if (station.serial !== undefined && station.datamatrix !== undefined && (!station.serial.trim() || !station.datamatrix.trim())) {
     issues.push({ field: 'identifiers', message: 'Falta la serie o el DATAMATRIX en los datos leídos. Puedes completarlos; las fotos se incluirán de todos modos.' });
   }
+  return issues;
+}
+
+export function stationIssues(station: ExportStation) {
+  if (station.excluded) return [];
+  const issues: (StationDataIssue | { field: 'photos'; message: string })[] = stationDataIssues(station);
   const roles = requiredPhotoRoles(station.separateIdentifiers);
   const missing = roles.filter((role) => !station.files[role]);
   if (missing.length) {

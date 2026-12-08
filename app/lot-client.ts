@@ -1,5 +1,5 @@
 import { LOT_API, lotFileError, lotImageType } from './lot-data.ts';
-import type { Lot, LotFile, LotPhotoCount, LotSummary } from './lot-data.ts';
+import type { Lot, LotDataEdit, LotFile, LotPhotoCount, LotSummary } from './lot-data.ts';
 import type { ManualDestination, Observation } from './lot-analysis.ts';
 import type { ParsedBoleta } from './organizer.ts';
 import type { ReceiptDate } from './receipt-date.ts';
@@ -42,6 +42,11 @@ export async function createLot(receipt: ParsedBoleta, referenceName: string): P
 
 export async function loadLot(id: string): Promise<Lot> {
   return (await call('/' + id)).json();
+}
+
+export async function storeLotData(id: string, edit: LotDataEdit, revision: number): Promise<Lot> {
+  const options = data('PATCH', edit);
+  return (await call('/' + id, { ...options, headers: { ...options.headers, 'If-Match': String(revision) } })).json();
 }
 
 export async function removeLot(id: string, revision?: number) {

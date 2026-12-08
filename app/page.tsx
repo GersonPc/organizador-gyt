@@ -4,6 +4,7 @@ import { ChangeEvent, DragEvent, useEffect, useMemo, useRef, useState } from 're
 import AgencyLots from './agency-lots';
 import { downloadArchive } from './download-archive';
 import { readReceipt } from './receipt';
+import { SlideSwitch } from './slide-switch';
 import type { RequiredPhotoRole, StationPhotoFiles } from './organizer';
 import { blankDocuments, DOCUMENT_SLOTS, documentFileError, planDocumentsForZip } from './documents';
 import type { DocumentFiles, DocumentRole } from './documents';
@@ -45,21 +46,6 @@ function formatBytes(bytes: number) {
 
 function newStation(label: string): Station {
   return { id: crypto.randomUUID(), hostname: '', ip: '', label, serial: '', datamatrix: '', files: blankFiles() };
-}
-
-function SlideSwitch({ label, accessibleLabel, checked, controls, onChange }: {
-  label: string;
-  accessibleLabel?: string;
-  checked: boolean;
-  controls?: string;
-  onChange: () => void;
-}) {
-  return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={accessibleLabel || label} aria-controls={controls} onClick={onChange} className="slide-switch">
-      <span className="slide-switch-track" aria-hidden="true"><span /></span>
-      <span>{label}</span>
-    </button>
-  );
 }
 
 function CollapseButton({ station, onClick }: { station: Station; onClick: () => void }) {

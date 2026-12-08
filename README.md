@@ -20,6 +20,8 @@ Abre el **Organizador automático** desde la misma página e ingresa la contrase
 
 Usa el mismo cuadro para fotos, PDFs y Word. También puedes arrastrar una carpeta. Si una imagen ya está en el lote, se omite antes de transferirla, incluso si cambió de nombre. El sistema usa los nombres, las carpetas, los códigos de las etiquetas y el texto legible para asignar los archivos. Cuando identifica la serie y el inventario en fotos distintas, abre cinco espacios en esa caja. En casos dudosos puedes elegir **Usar 5 fotos** y asignar cada imagen desde **Revisar archivos**. **Vista frontal en varias cajas** permite reutilizar una frontal. El ZIP conserva el contenido original de los archivos.
 
+**Editar datos** permite corregir el código y el nombre de la agencia, así como el nombre de carpeta, la IP, la serie y el DATAMATRIX de cada caja. Al pulsar **Guardar datos**, la corrección queda disponible en ambos dispositivos y se aplica a los nombres del ZIP.
+
 Cada lote admite hasta **120 MB**. Cada imagen admite hasta **4 MB** y cada documento hasta **10 MB**. El total incluye las fotos de certificadoras, el cableado y los documentos de entrega. El análisis y el ZIP se procesan en el navegador. Después de iniciar la descarga, la página permite conservar el lote o eliminarlo cuando el ZIP esté guardado.
 
 El almacenamiento compartido usa un Durable Object con SQLite. Para habilitar el acceso, configura el secreto `LOT_PASSWORD` de ocho caracteres en Cloudflare. Para probar localmente, define `LOT_PASSWORD` en `.dev.vars`, ejecuta `npm run build:cloudflare` y después `npx wrangler dev --local`. El almacenamiento local de Wrangler es independiente del sitio publicado.

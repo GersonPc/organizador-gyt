@@ -1,7 +1,9 @@
 import { DOCUMENT_SLOTS } from './documents.ts';
+import { archiveNameKey } from './archive.ts';
 import type { DocumentRole } from './documents.ts';
 import type { ManualDestination, Observation } from './lot-analysis.ts';
-import type { ParsedBoleta } from './organizer.ts';
+import { hasCertificadora, stationNeedsPhotos, stationParts } from './organizer.ts';
+import type { ParsedBoleta, ParsedStation } from './organizer.ts';
 
 export const MIB = 1024 * 1024;
 export const PHOTO_ACCEPT = '.jpg,.jpeg,.png,.heic,.heif';
@@ -40,7 +42,52 @@ export type LotSummary = Pick<ParsedBoleta, 'receiptDate'> & {
   revision: number;
   status: LotStatus;
 };
-export type Lot = LotSummary & ParsedBoleta & { files: LotFile[]; photoCounts: Record<number, LotPhotoCount> };
+export type LotReceipt = ParsedBoleta & { photoStationOrder?: number[] };
+export type Lot = LotSummary & LotReceipt & { files: LotFile[]; photoCounts: Record<number, LotPhotoCount> };
+export type AgencyFields = Pick<ParsedBoleta, 'agencyCode' | 'agencyName'>;
+export type StationFields = Pick<ParsedStation, 'label' | 'ip' | 'serial' | 'datamatrix'>;
+export type LotDataEdit = { kind: 'agency'; fields: AgencyFields } | { kind: 'station'; index: number; fields: StationFields };
+
+export function photoStationIndices(receipt: Pick<LotReceipt, 'stations' | 'photoStationOrder'>) {
+  return receipt.photoStationOrder ?? receipt.stations.flatMap((station, index) => stationNeedsPhotos(station) ? [index] : []);
+}
+
+export function editLotReceipt(receipt: LotReceipt, edit: LotDataEdit): LotReceipt {
+  if (edit.kind === 'agency') {
+    const agencyCode = edit.fields.agencyCode.trim();
+    const agencyName = edit.fields.agencyName.trim();
+    const warnings = receipt.warnings.filter((warning) => !warning.startsWith('Revisa el código y nombre'));
+    if (!agencyCode || !agencyName) warnings.push('Revisa el código y nombre de la agencia; falta completar los datos.');
+    return { ...receipt, agencyCode, agencyName, warnings };
+  }
+
+  const previous = receipt.stations[edit.index];
+  const label = edit.fields.label.trim().toUpperCase();
+  const station = {
+    ...previous, label, ip: edit.fields.ip.trim(), serial: edit.fields.serial.trim(), datamatrix: edit.fields.datamatrix.trim(),
+    nameMissing: previous.nameMissing && label === previous.label,
+  };
+  const stations = receipt.stations.map((item, index) => index === edit.index ? station : item);
+  const order = photoStationIndices(receipt);
+  // Existing photo observations and manual assignments store positions in this order.
+  const photoStationOrder = !order.includes(edit.index) && stationNeedsPhotos(station) ? [...order, edit.index] : order;
+  const hasMissingName = stations.some((item) => item.nameMissing);
+  const hasPartialIdentifiers = stations.some((item) => hasCertificadora(item) && (!item.serial || !item.datamatrix));
+  const warnings = receipt.warnings.filter((warning) => !warning.startsWith('Se repite el nombre')
+    && (hasMissingName || !warning.startsWith('No se identificó el nombre de algunas cajas'))
+    && (hasPartialIdentifiers || !warning.startsWith('Hay certificadoras con solo número de serie'))
+    && (!previous.hostname || label === previous.label || !warning.startsWith(`Se encontraron varios nombres para ${previous.hostname}:`)));
+  if (hasPartialIdentifiers && !warnings.some((warning) => warning.startsWith('Hay certificadoras con solo número de serie'))) {
+    warnings.push('Hay certificadoras con solo número de serie o código DATAMATRIX. Revisa el dato faltante.');
+  }
+  const names = new Set<string>();
+  for (const item of stations) {
+    const key = archiveNameKey(stationParts(item.label).folder);
+    if (names.has(key)) warnings.push(`Se repite el nombre «${item.label}». Revisa si corresponde a cajas distintas.`);
+    names.add(key);
+  }
+  return { ...receipt, stations, photoStationOrder, warnings };
+}
 
 const imageTypes: Record<string, string> = {
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.heic': 'image/heic', '.heif': 'image/heif',

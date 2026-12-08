@@ -1,8 +1,8 @@
 import type { DocumentRole } from './documents.ts';
 import { DOCUMENT_SLOTS } from './documents.ts';
-import { isLotDocument, lotImageType } from './lot-data.ts';
-import type { Lot, LotFile, LotPhotoCount, LotStatus } from './lot-data.ts';
-import { photoRoleLabel, requiredPhotoRoles, stationNeedsPhotos, stationParts } from './organizer.ts';
+import { isLotDocument, lotImageType, photoStationIndices } from './lot-data.ts';
+import type { Lot, LotFile, LotPhotoCount, LotReceipt, LotStatus } from './lot-data.ts';
+import { photoRoleLabel, requiredPhotoRoles, stationParts } from './organizer.ts';
 import type { ParsedStation, RequiredPhotoRole } from './organizer.ts';
 
 export type LotPhotoRole = RequiredPhotoRole;
@@ -117,19 +117,21 @@ export function organizeLot(
   const warnings: string[] = [];
   const classified = new Map(files.map((file) => [file.id, overrides[file.id] || observations[file.id]?.destination || namedDestination(file, stations)]));
   const matches = files.filter(({ id }) => !classified.get(id) && observations[id]?.match);
+  const identifierEvidence = files.flatMap(({ id }) => {
+    const match = observations[id]?.match;
+    const target = classified.get(id);
+    return match && (!target || (target.kind === 'photo' && target.station === match.station && target.role !== 'certificadora')) ? [match] : [];
+  });
   const roles = stations.map((_, index) => {
     const manualCount = photoCounts[index];
     if (manualCount) return requiredPhotoRoles(manualCount === 5);
     const hasInventoryRole = [...classified.values()].some((value) => value?.kind === 'photo' && value.station === index
       && (value.role === 'inventario' || value.role === 'ubicacionInventario'));
-    const clearlySeparate = matches.some(({ id }) => {
-      const match = observations[id].match!;
+    const clearlySeparate = identifierEvidence.some((match) => {
       return match.station === index && (match.serialSize ?? 0) >= DETAIL_SIZE && match.inventorySize === undefined;
-    }) && matches.some(({ id }) => {
-      const match = observations[id].match!;
+    }) && identifierEvidence.some((match) => {
       return match.station === index && (match.inventorySize ?? 0) >= DETAIL_SIZE && match.serialSize === undefined;
-    }) && !matches.some(({ id }) => {
-      const match = observations[id].match!;
+    }) && !identifierEvidence.some((match) => {
       return match.station === index && match.size >= DETAIL_SIZE && match.serialSize !== undefined && match.inventorySize !== undefined;
     });
     return requiredPhotoRoles(hasInventoryRole || clearlySeparate);
@@ -169,7 +171,11 @@ export function organizeLot(
     assign(file, { kind: 'photo', station, role: 'certificadora' }, REUSED_FRONT_NOTE, true);
   }
   for (const file of files) {
-    if (overrides[file.id]) continue;
+    const saved = observations[file.id]?.destination;
+    if (saved?.kind === 'photo' && !overrides[file.id]) assign(file, saved);
+  }
+  for (const file of files) {
+    if (overrides[file.id] || observations[file.id]?.destination?.kind === 'photo') continue;
     const explicit = classified.get(file.id);
     if (explicit && explicit.kind !== 'frontalMultiple') assign(file, explicit);
   }
@@ -267,9 +273,10 @@ export function lotDestinationIsAvailable(plan: ReturnType<typeof organizeLot>, 
   return !entry || entry.file.id === fileId;
 }
 
-export function organizeSavedLot(lot?: Pick<Lot, 'stations' | 'files' | 'photoCounts' | 'warnings'>) {
+export function organizeSavedLot(lot?: Pick<Lot, 'stations' | 'photoStationOrder' | 'files' | 'photoCounts' | 'warnings'>) {
   const files = lot?.files ?? [];
-  const stations = lot?.stations.filter(stationNeedsPhotos) ?? [];
+  const stationIndices = lot ? photoStationIndices(lot) : [];
+  const stations = lot ? stationIndices.map((index) => lot.stations[index]) : [];
   const facts = Object.fromEntries(files.flatMap((file) => file.observation ? [[file.id, file.observation]] : [])) as Record<string, Observation>;
   const overrides = Object.fromEntries(files.flatMap((file) => file.assignment ? [[file.id, file.assignment]] : [])) as Record<string, ManualDestination>;
   const plan = organizeLot(stations, files, facts, overrides, lot?.photoCounts);
@@ -282,5 +289,32 @@ export function organizeSavedLot(lot?: Pick<Lot, 'stations' | 'files' | 'photoCo
   const downloadable = plan.cable.length > 0 || Object.keys(plan.documents).length > 0
     || plan.boxes.some((box) => Object.keys(box).length > 0);
   const status: LotStatus = !downloadable ? 'not-ready' : warnings.length ? 'review' : 'ready';
-  return { stations, facts, overrides, plan, warnings, status };
+  return { stations, stationIndices, facts, overrides, plan, warnings, status };
+}
+
+export function preservePhotoAssignments(lot: Pick<Lot, 'files' | 'photoCounts'> & LotReceipt, updated: LotReceipt) {
+  const before = organizeSavedLot(lot);
+  const after = organizeSavedLot({ ...lot, ...updated });
+  const findings = new Map<string, Observation>();
+  function preserve(file: LotFile, destination: Destination) {
+    if (!file.assignment && !file.observation?.destination) {
+      findings.set(file.id, { ...file.observation, destination, version: PHOTO_ANALYSIS_VERSION });
+    }
+  }
+  for (const file of lot.files) {
+    if (file.assignment || file.observation?.destination) continue;
+    const previous = namedDestination(file, before.stations);
+    if (previous?.kind !== 'photo') continue;
+    const next = namedDestination(file, after.stations);
+    if (next?.kind !== 'photo' || next.station !== previous.station || next.role !== previous.role) preserve(file, previous);
+  }
+  for (const [station, box] of before.plan.boxes.entries()) {
+    for (const role of before.plan.roles[station]) {
+      const previous = box[role];
+      if (previous && !previous.reused && previous.file.id !== after.plan.boxes[station]?.[role]?.file.id) {
+        preserve(previous.file, { kind: 'photo', station, role });
+      }
+    }
+  }
+  return findings;
 }

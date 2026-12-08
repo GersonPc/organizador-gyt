@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { looksLikeCertifierFront, lotDestinationIsAvailable, matchPhotoIdentifiers, organizeLot, organizeSavedLot } from '../app/lot-analysis.ts';
-import { lotFileError, lotFileFormatError, LOT_MAX_BYTES, MIB } from '../app/lot-data.ts';
+import { looksLikeCertifierFront, lotDestinationIsAvailable, matchPhotoIdentifiers, organizeLot, organizeSavedLot, preservePhotoAssignments } from '../app/lot-analysis.ts';
+import { editLotReceipt, lotFileError, lotFileFormatError, LOT_MAX_BYTES, MIB } from '../app/lot-data.ts';
+import { agencyFolderName, photoOutputName } from '../app/organizer.ts';
 import { receiptDateFromMetadata, receiptDateFromText, validReceiptDate } from '../app/receipt-date.ts';
 import { parseReceiptPages } from '../app/receipt-layout.ts';
 
@@ -63,6 +64,56 @@ test('readiness follows the ZIP contents and treats reused fronts as reviewable'
   assert.equal(organizeSavedLot({ ...lot, files: complete }).status, 'ready');
   assert.equal(organizeSavedLot({ ...lot, files: complete, photoCounts: { 1: 5 } }).status, 'review');
   assert.equal(organizeSavedLot({ ...lot, files: complete.filter(({ id }) => id !== 'receipt') }).status, 'review');
+});
+
+test('correcting a lot preserves photo positions and uses the saved fields in archive names', () => {
+  const lot = {
+    agencyCode: '', agencyName: 'PRUEBA', warnings: ['Revisa el código y nombre de la agencia; no fue posible obtenerlos completamente.'],
+    receiptDate: { date: '2026-12-01', source: 'service' },
+    stations: [{ ...station(1), serial: '', datamatrix: '' }, station(2), station(3)],
+    files: [
+      file('oldName', 'Caja2_IP_10.0.0.2 Frontal.jpg'),
+      { ...file('ocr', 'IMG_2234.jpg'), observation: { match: { station: 1, size: .14 } } },
+      { ...file('manual', 'IMG_0828.jpg'), assignment: { kind: 'photo', station: 1, role: 'ubicacion' } },
+    ],
+    photoCounts: { 1: 5 },
+  };
+  const corrected = editLotReceipt(lot, { kind: 'station', index: 1, fields: {
+    label: ' Caja supervisión ', ip: ' 10.0.0.22 ', serial: '', datamatrix: '',
+  } });
+  const observed = preservePhotoAssignments(lot, corrected);
+  assert.deepEqual([...observed.keys()], ['oldName']);
+  const files = lot.files.map((file) => ({ ...file, observation: observed.get(file.id) ?? file.observation }));
+  const activated = editLotReceipt(corrected, { kind: 'station', index: 0, fields: { ...lot.stations[0], serial: '123451' } });
+  const updated = editLotReceipt(activated, { kind: 'agency', fields: { agencyCode: '007', agencyName: 'Agencia corregida' } });
+  const { stations, stationIndices, plan } = organizeSavedLot({ ...updated, files });
+  assert.deepEqual(stationIndices, [1, 2, 0]);
+  assert.equal(plan.boxes[0].certificadora.file.id, 'oldName');
+  assert.equal(plan.boxes[1].ubicacion.file.id, 'manual');
+  assert.equal(plan.roles[1].length, 5);
+  assert.deepEqual(updated.receiptDate, lot.receiptDate);
+  assert(!updated.warnings.includes(lot.warnings[0]));
+  assert.equal(agencyFolderName(updated.agencyCode, updated.agencyName), 'AGENCIA 007 AGENCIA CORREGIDA');
+  assert.equal(photoOutputName(stations[0].label, stations[0].ip, 'certificadora', 'original.jpg'), 'CAJASUPERVISIÓN_IP_10.0.0.22 Fotografia Certificadora.jpg');
+});
+
+test('a renamed box retains existing photo evidence even if another filename now matches it', () => {
+  const lot = {
+    agencyCode: '007', agencyName: 'PRUEBA', warnings: [], stations: [station(1)], photoCounts: {},
+    files: [
+      file('unmatched', 'Caja2 Serie.jpg'),
+      { ...file('serial', 'IMG_1.jpg'), observation: { match: { station: 0, size: .12, serialSize: .12 } } },
+      { ...file('inventory', 'IMG_2.jpg'), observation: { match: { station: 0, size: .13, inventorySize: .13 } } },
+    ],
+  };
+  const updated = editLotReceipt(lot, { kind: 'station', index: 0, fields: { ...lot.stations[0], label: 'CAJA 2' } });
+  const observations = preservePhotoAssignments(lot, updated);
+  const files = lot.files.map((file) => ({ ...file, observation: observations.get(file.id) ?? file.observation }));
+  const { plan } = organizeSavedLot({ ...updated, files });
+  assert.equal(plan.roles[0].length, 5);
+  assert.equal(plan.boxes[0].serie.file.id, 'serial');
+  assert.equal(plan.boxes[0].inventario.file.id, 'inventory');
+  assert(plan.pending.some(({ id }) => id === 'unmatched'));
 });
 
 test('a mixed batch uses labels, folder names and document names without letting input order choose a box', () => {

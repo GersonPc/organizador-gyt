@@ -4,15 +4,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, FormEvent } from 'react';
 import { DOCUMENT_SLOTS, blankDocuments } from './documents';
 import { downloadArchive } from './download-archive';
-import { createLot, getLotFile, getLots, loadLot, LotRequestError, removeLot, removeLotFile, signInLot, signOutLot, storeLotAnalysis, storeLotAssignment, storeLotPhotoCount, storeLotReceiptDate, uploadLotFile } from './lot-client';
+import { createLot, getLotFile, getLots, loadLot, LotRequestError, removeLot, removeLotFile, signInLot, signOutLot, storeLotAnalysis, storeLotAssignment, storeLotData, storeLotPhotoCount, storeLotReceiptDate, uploadLotFile } from './lot-client';
 import { documentDestination, isLotPhoto, lotDestinationIsAvailable, namedDestination, organizeSavedLot, PHOTO_ANALYSIS_VERSION } from './lot-analysis';
 import type { Assignment, Destination, ManualDestination, Observation } from './lot-analysis';
-import { LOT_DOCUMENT_MAX, LOT_FILE_ID, LOT_INPUT_ACCEPT, LOT_LIMIT, LOT_MAX_BYTES, LOT_PHOTO_MAX, MIB, lotFileError, lotFileFormatError } from './lot-data';
-import type { Lot, LotFile, LotStatus, LotSummary } from './lot-data';
+import { LOT_DOCUMENT_MAX, LOT_FILE_ID, LOT_INPUT_ACCEPT, LOT_LIMIT, LOT_MAX_BYTES, LOT_PHOTO_MAX, MIB, lotFileError, lotFileFormatError, photoStationIndices } from './lot-data';
+import type { Lot, LotDataEdit, LotFile, LotStatus, LotSummary } from './lot-data';
+import { LotAgencyEditor, LotStationEditor } from './lot-data-editor';
 import { pickedFiles, readDrop } from './lot-input';
 import type { PickedFile } from './lot-input';
 import { photoForDisplay } from './lot-photo-display';
-import { agencyFolderName, photoRoleLabel, stationNeedsPhotos } from './organizer';
+import { agencyFolderName, photoRoleLabel } from './organizer';
 import type { ExportStation } from './organizer';
 import { readPdfText, readReceipt, readReceiptDate } from './receipt';
 import type { ReceiptDate } from './receipt-date';
@@ -266,7 +267,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
   const previewRequest = useRef(0);
   const checkedReceiptDates = useRef(new Set<string>());
   const sources = useMemo(() => receipt?.files || [], [receipt]);
-  const { stations, plan, facts, overrides, warnings, status } = useMemo(() => organizeSavedLot(receipt), [receipt]);
+  const { stations, stationIndices, plan, facts, overrides, warnings, status } = useMemo(() => organizeSavedLot(receipt), [receipt]);
 
   async function run(label: string, task: () => Promise<void>) {
     setBusy(label);
@@ -304,7 +305,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
   async function analyze(lot: Lot, active = () => true) {
     if (!active()) return;
     setReceipt(lot);
-    const stations = lot.stations.filter(stationNeedsPhotos);
+    const stations = photoStationIndices(lot).map((index) => lot.stations[index]);
     const pending = lot.files.filter((source) => {
       const info = source.observation;
       if (!info) return true;
@@ -396,6 +397,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
   const needed = plan.roles.reduce((sum, roles) => sum + roles.length, 0);
   const archiveName = receipt ? agencyFolderName(receipt.agencyCode, receipt.agencyName) : '';
   const hasResult = sources.length > 0;
+  const otherStations = receipt?.stations.flatMap((station, index) => stationIndices.includes(index) ? [] : [{ station, index }]) ?? [];
   const frontLabels = stations.map((station, index) => {
     const reused = plan.boxes[index].certificadora?.reused;
     return `${station.label} · Vista frontal${reused ? ' (foto reutilizada)' : ''}`;
@@ -429,6 +431,21 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
       await storeLotPhotoCount(id, station, plan.roles[station].length === 5 ? 3 : 5);
       setReceipt(await loadLot(id));
     });
+  }
+
+  async function saveData(edit: LotDataEdit, revision: number) {
+    let saved = false;
+    await run('Guardando datos…', async () => {
+      try {
+        setReceipt(await storeLotData(id, edit, revision));
+      } catch (error) {
+        if (error instanceof LotRequestError && error.status === 409) setReceipt(await loadLot(id));
+        throw error;
+      }
+      setMessage('Datos guardados.');
+      saved = true;
+    });
+    return saved;
   }
 
   function openFrontPicker(file: LotFile) {
@@ -587,7 +604,11 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
           </div>
           <a href="#lotes" className={button}>Volver a mis lotes</a>
         </div>
-        <button type="button" className={`${button} mt-3`} disabled={Boolean(busy)} onClick={() => run('Actualizando…', async () => { await analyze(await loadLot(id)); })}>Actualizar archivos</button>
+        <div className="mt-3 grid gap-3">
+          <LotAgencyEditor agencyCode={receipt.agencyCode} agencyName={receipt.agencyName} revision={receipt.revision} busy={Boolean(busy)}
+            onSave={(fields, revision) => saveData({ kind: 'agency', fields }, revision)} />
+          <button type="button" className={`${button} justify-self-start`} disabled={Boolean(busy)} onClick={() => run('Actualizando…', async () => { await analyze(await loadLot(id)); })}>Actualizar archivos</button>
+        </div>
       </section>
 
       <section className={card}>
@@ -599,7 +620,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
         {message && <p role="status" className="mt-3 text-sm font-semibold text-[#17663f]">{message}</p>}
       </section>
 
-      {(hasResult || stations.length > 0) && <section className={card}>
+      {(hasResult || receipt.stations.length > 0) && <section className={card}>
         <h2 className="text-xl font-black">Resultado del análisis</h2>
         <p className={`mt-1 ${muted}`}>{count}/{needed} fotos de certificadoras · {plan.cable.length} de cableado · {Object.keys(plan.documents).length}/{DOCUMENT_SLOTS.length} documentos</p>
         {hasResult && warnings.length > 0 && <details className="mt-4 rounded-xl bg-[#fff8e7] p-4 text-sm text-[#795410]" open>
@@ -608,12 +629,16 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
         </details>}
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {stations.map((station, index) => <article key={index} className="min-w-0 rounded-xl border border-[#e5e1d9] p-3">
+          {stations.map((station, index) => <article key={stationIndices[index]} className="min-w-0 rounded-xl border border-[#e5e1d9] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-black">{station.label}{station.ip && <span className="ml-2 text-sm font-normal text-[#626a78]"> {station.ip}</span>}</h3>
               <button className={button} type="button" disabled={Boolean(busy)} onClick={() => togglePhotoCount(index)} aria-label={`Usar ${plan.roles[index].length === 5 ? '3' : '5'} fotos en ${station.label}`}>
                 {plan.roles[index].length === 5 ? 'Usar 3 fotos' : 'Usar 5 fotos'}
               </button>
+            </div>
+            <div className="mt-2">
+              <LotStationEditor station={station} revision={receipt.revision} busy={Boolean(busy)}
+                onSave={(fields, revision) => saveData({ kind: 'station', index: stationIndices[index], fields }, revision)} />
             </div>
             <dl className="mt-2 grid gap-2 text-sm">
               {plan.roles[index].map((role) => <div key={role}>
@@ -635,6 +660,18 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
             </div>)}</dl>
           </article>
         </div>
+
+        {otherStations.length > 0 && <details className="mt-4 rounded-xl border border-[#e5e1d9] p-3">
+          <summary className="cursor-pointer text-sm font-bold">Otras cajas de la boleta ({otherStations.length})</summary>
+          <p className={`mt-1 ${muted}`}>Si alguna caja requiere fotos, agrega su número de serie o DATAMATRIX.</p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {otherStations.map(({ station, index }) => <article key={index} className="min-w-0 rounded-xl border border-[#e5e1d9] p-3">
+              <h3 className="mb-2 font-black">{station.label}{station.ip && <span className="ml-2 text-sm font-normal text-[#626a78]"> {station.ip}</span>}</h3>
+              <LotStationEditor station={station} revision={receipt.revision} busy={Boolean(busy)}
+                onSave={(fields, revision) => saveData({ kind: 'station', index, fields }, revision)} />
+            </article>)}
+          </div>
+        </details>}
 
         {hasResult && <details className="mt-4 rounded-xl border border-[#e5e1d9] p-3" open={plan.pending.length ? true : undefined}>
           <summary className="cursor-pointer text-sm font-bold">Revisar archivos{plan.pending.length ? ` (${plan.pending.length} pendientes)` : ''}</summary>
