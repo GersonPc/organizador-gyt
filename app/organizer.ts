@@ -122,6 +122,10 @@ export function stationParts(label: string) {
     };
   }
 
+  if (label.toUpperCase() === 'CAJA DESHABILITADA') {
+    return { folder: 'CAJA DESHABILITADA', prefix: 'CAJA DESHABILITADA', cable: 'CAJA_DESHABILITADA' };
+  }
+
   const safe = cleanSegment(label.toUpperCase(), 'BACKUP');
   return {
     folder: safe,

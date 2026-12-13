@@ -39,6 +39,30 @@ test('a receipt table keeps each serial and DATAMATRIX in its own column', () =>
   assert.deepEqual(receipt.stations, [station(1), station(2), ...[3, 4].map((n) => ({ ...station(n), serial: '', datamatrix: '' }))]);
 });
 
+test('a two-line box name stays in its column when the hostname and IP are empty', () => {
+  const cell = (x, y, str, width = 10) => ({ str, transform: [1, 0, 0, 1, x, y], width, hasEOL: true });
+  const page = [
+    cell(85, 585, 'Datos equipos'),
+    cell(160, 575, 'No. Serie'), cell(229, 575, '123451'), cell(367, 575, 'No. Serie'), cell(434, 575, '123452'),
+    cell(160, 562, 'HOSTNAME'), cell(229, 562, 'AG001ADM1'), cell(367, 562, 'HOSTNAME'),
+    cell(320, 555, 'CAJA', 20),
+    cell(101, 549, 'CAJA ADM1', 48), cell(160, 549, 'IP'), cell(229, 549, '10.0.0.1'), cell(367, 549, 'IP'),
+    cell(296, 542, 'DESHABILITADA', 66),
+    cell(160, 535, 'DATAMATRIX'), cell(229, 535, 'GTC-UNO'), cell(367, 535, 'DATAMATRIX'), cell(434, 535, 'GTC-DOS'),
+    cell(85, 508, 'Mantenimiento Preventivo'),
+  ];
+  const { stations, warnings } = parseReceiptPages([page], 'BOLETA DE SERVICIO 001 EJEMPLO.pdf');
+  assert.deepEqual(stations, [
+    { label: 'CAJA ADM1', hostname: 'AG001ADM1', ip: '10.0.0.1', serial: '123451', datamatrix: 'GTC-UNO' },
+    { label: 'CAJA DESHABILITADA', hostname: '', ip: '', serial: '123452', datamatrix: 'GTC-DOS' },
+  ]);
+  assert.deepEqual(warnings, []);
+  const front = photoOutputName(stations[1].label, stations[1].ip, 'certificadora', 'original.jpg');
+  assert.equal(front, 'CAJA DESHABILITADA Fotografia Certificadora.jpg');
+  const ordered = organizeLot(stations, [file('photo', front)], {}, {});
+  assert.equal(ordered.boxes[1].certificadora.file.id, 'photo');
+});
+
 test('receipt dates require a calendar date and retain the local day in PDF metadata', () => {
   assert.deepEqual(receiptDateFromText('Fecha de servicio: 4 de diciembre de 2026'), { date: '2026-12-04', source: 'service' });
   assert.equal(receiptDateFromText('Fecha finalizado 31/02/2026'), undefined);

@@ -72,7 +72,8 @@ export function namedDestination(file: LotFile, stations: ParsedStation[]): Dest
     const filenameIp = name.match(/(?:^|[_ -])IP[_ -]+((?:\d{1,3}\.){3}\d{1,3})/i)?.[1]
       || name.match(/(?:^|[^\d])((?:\d{1,3}\.){3}\d{1,3})(?!\d)/)?.[1];
     const filenameStation = name.match(/^(.+?)[_ -]+IP(?=[_ -])/)?.[1]
-      || name.match(/(?:^|[ _-])(CAJA\s*\d+|CAJA\s*AUTOBANCO)(?=$|[ _-])/)?.[1];
+      || name.match(/(?:^|[ _-])(CAJA\s*\d+|CAJA\s*AUTOBANCO)(?=$|[ _-])/)?.[1]
+      || name.match(/^(.+?)[_ -]+FOTOGRAFIA\b/)?.[1];
     const folders = sourcePath.split('/').map(compact);
     const candidates = stations.flatMap((station, index) => {
       const { folder, prefix } = stationParts(station.label);
