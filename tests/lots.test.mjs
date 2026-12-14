@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { looksLikeCertifierFront, lotDestinationIsAvailable, matchPhotoIdentifiers, organizeLot, organizeSavedLot, preservePhotoAssignments } from '../app/lot-analysis.ts';
-import { editLotReceipt, lotFileError, lotFileFormatError, LOT_MAX_BYTES, MIB } from '../app/lot-data.ts';
+import { editLotReceipt, lotFileError, lotFileFormatError, LOT_LIMIT, LOT_MAX_BYTES, MIB } from '../app/lot-data.ts';
 import { agencyFolderName, photoOutputName } from '../app/organizer.ts';
 import { receiptDateFromMetadata, receiptDateFromText, validReceiptDate } from '../app/receipt-date.ts';
 import { parseReceiptPages } from '../app/receipt-layout.ts';
@@ -257,8 +257,9 @@ test('a frontal with a partial logo and panel text uses the closest photo regard
   assert.equal(lot.cable.length, 0);
 });
 
-test('new uploads allow 4 MB per image and 10 MB per document', () => {
-  assert.equal(LOT_MAX_BYTES, 120 * MIB);
+test('four lots can hold 150 MB each with a 4 MB photo limit and a 10 MB document limit', () => {
+  assert.equal(LOT_LIMIT, 4);
+  assert.equal(LOT_MAX_BYTES, 150 * MIB);
   assert.equal(lotFileError('entrada', 'Serie.HEIC', 4 * MIB), null);
   assert.match(lotFileError('entrada', 'Serie.HEIC', 4 * MIB + 1), /4 MB/);
   assert.equal(lotFileError('entrada', 'Boleta.pdf', 10 * MIB), null);

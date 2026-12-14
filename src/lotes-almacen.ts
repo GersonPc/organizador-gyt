@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { timingSafeEqual } from 'node:crypto';
 import {
-  LOT_API, LOT_FILE_ID, LOT_LIMIT, LOT_MAX_BYTES, MIB, editLotReceipt, lotFileError, lotImageType, sourceFolder,
+  LOT_API, LOT_FILE_ID, LOT_LIMIT, LOT_LIMIT_MESSAGE, LOT_MAX_BYTES, MIB, editLotReceipt, lotFileError, lotImageType, sourceFolder,
 } from '../app/lot-data.ts';
 import type { Lot, LotDataEdit, LotFile, LotPhotoCount, LotReceipt, LotSummary } from '../app/lot-data.ts';
 import { organizeSavedLot, PHOTO_ANALYSIS_VERSION, preservePhotoAssignments } from '../app/lot-analysis.ts';
@@ -271,7 +271,7 @@ export class LotesAlmacen extends DurableObject<Env> {
       INSERT INTO lots (id, receipt, reference_name, agency_code, agency_name, changed_at)
       SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM lots) < ? RETURNING id
     `, id, JSON.stringify(receipt), referenceName, receipt.agencyCode, receipt.agencyName, Date.now(), LOT_LIMIT).toArray();
-    if (!inserted.length) return error('Ya hay tres lotes guardados. Elimina uno para crear otro.', 409);
+    if (!inserted.length) return error(LOT_LIMIT_MESSAGE, 409);
     return json({ id }, 201);
   }
 

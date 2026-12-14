@@ -7,14 +7,14 @@ import { downloadArchive } from './download-archive';
 import { createLot, getLotFile, getLots, loadLot, LotRequestError, removeLot, removeLotFile, signInLot, signOutLot, storeLotAnalysis, storeLotAssignment, storeLotData, storeLotPhotoCount, storeLotReceiptDate, uploadLotFile } from './lot-client';
 import { documentDestination, isLotPhoto, lotDestinationIsAvailable, namedDestination, organizeSavedLot, PHOTO_ANALYSIS_VERSION } from './lot-analysis';
 import type { Assignment, Destination, ManualDestination, Observation } from './lot-analysis';
-import { LOT_DOCUMENT_MAX, LOT_FILE_ID, LOT_INPUT_ACCEPT, LOT_LIMIT, LOT_MAX_BYTES, LOT_PHOTO_MAX, MIB, lotFileError, lotFileFormatError, photoStationIndices } from './lot-data';
+import { LOT_DOCUMENT_MAX, LOT_FILE_ID, LOT_INPUT_ACCEPT, LOT_LIMIT, LOT_LIMIT_MESSAGE, LOT_MAX_BYTES, LOT_PHOTO_MAX, MIB, lotFileError, lotFileFormatError, photoStationIndices } from './lot-data';
 import type { Lot, LotDataEdit, LotFile, LotStatus, LotSummary } from './lot-data';
 import { LotAgencyEditor, LotStationEditor } from './lot-data-editor';
 import { pickedFiles, readDrop } from './lot-input';
 import type { PickedFile } from './lot-input';
 import { photoForDisplay } from './lot-photo-display';
 import { agencyFolderName, photoRoleLabel } from './organizer';
-import type { ExportStation } from './organizer';
+import type { ExportStation, ParsedStation } from './organizer';
 import { readPdfText, readReceipt, readReceiptDate } from './receipt';
 import type { ReceiptDate } from './receipt-date';
 
@@ -41,6 +41,16 @@ function LotDate({ value }: { value?: ReceiptDate }) {
   if (!value) return <span>Fecha de la boleta sin identificar</span>;
   const [year, month, day] = value.date.split('-');
   return <>{value.source === 'metadata' ? 'Fecha del PDF' : 'Fecha de la boleta'} <time className="font-semibold" dateTime={value.date}>{day}/{month}/{year}</time></>;
+}
+
+function LotStationHeading({ station }: { station: ParsedStation }) {
+  const serial = station.serial.trim();
+  const datamatrix = station.datamatrix.trim();
+  const identifiers = [serial && `Serie ${serial}`, datamatrix && `Inventario ${datamatrix}`].filter(Boolean).join(' · ');
+  return <h3 className="min-w-0 break-words font-black">
+    {station.label}
+    {identifiers && <span className="ml-2 text-sm font-normal text-[#626a78]"> {identifiers}</span>}
+  </h3>;
 }
 
 function lotFromPage() {
@@ -238,7 +248,7 @@ function NewLot({ full }: { full: boolean }) {
         <p className={`mt-2 ${muted}`}>La boleta identifica la agencia y las cajas.</p>
       </div>
       <div>
-        {full ? <p className={muted}>Ya hay tres lotes guardados. Elimina uno para crear otro.</p> : <UploadArea label="Boleta de Servicio de agencia" text={busy ? 'Leyendo y guardando la boleta…' : 'Selecciona o arrastra el PDF de referencia'} accept=".pdf,application/pdf" busy={busy} onFiles={start} />}
+        {full ? <p className={muted}>{LOT_LIMIT_MESSAGE}</p> : <UploadArea label="Boleta de Servicio de agencia" text={busy ? 'Leyendo y guardando la boleta…' : 'Selecciona o arrastra el PDF de referencia'} accept=".pdf,application/pdf" busy={busy} onFiles={start} />}
         {error && <p role="alert" className="mt-3 text-sm font-semibold text-[#b91435]">{error}</p>}
       </div>
     </section>
@@ -631,7 +641,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {stations.map((station, index) => <article key={stationIndices[index]} className="min-w-0 rounded-xl border border-[#e5e1d9] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-black">{station.label}{station.ip && <span className="ml-2 text-sm font-normal text-[#626a78]"> {station.ip}</span>}</h3>
+              <LotStationHeading station={station} />
               <button className={button} type="button" disabled={Boolean(busy)} onClick={() => togglePhotoCount(index)} aria-label={`Usar ${plan.roles[index].length === 5 ? '3' : '5'} fotos en ${station.label}`}>
                 {plan.roles[index].length === 5 ? 'Usar 3 fotos' : 'Usar 5 fotos'}
               </button>
@@ -666,9 +676,11 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
           <p className={`mt-1 ${muted}`}>Si alguna caja requiere fotos, agrega su número de serie o DATAMATRIX.</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             {otherStations.map(({ station, index }) => <article key={index} className="min-w-0 rounded-xl border border-[#e5e1d9] p-3">
-              <h3 className="mb-2 font-black">{station.label}{station.ip && <span className="ml-2 text-sm font-normal text-[#626a78]"> {station.ip}</span>}</h3>
-              <LotStationEditor station={station} revision={receipt.revision} busy={Boolean(busy)}
-                onSave={(fields, revision) => saveData({ kind: 'station', index, fields }, revision)} />
+              <LotStationHeading station={station} />
+              <div className="mt-2">
+                <LotStationEditor station={station} revision={receipt.revision} busy={Boolean(busy)}
+                  onSave={(fields, revision) => saveData({ kind: 'station', index, fields }, revision)} />
+              </div>
             </article>)}
           </div>
         </details>}
