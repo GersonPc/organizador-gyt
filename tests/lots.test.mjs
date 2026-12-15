@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { looksLikeCertifierFront, lotDestinationIsAvailable, matchPhotoIdentifiers, organizeLot, organizeSavedLot, preservePhotoAssignments } from '../app/lot-analysis.ts';
+import { canSaveLotAnalysis, looksLikeCertifierFront, lotDestinationIsAvailable, lotFileNeedsAnalysis, matchPhotoIdentifiers, organizeLot, organizeSavedLot, preservePhotoAssignments } from '../app/lot-analysis.ts';
 import { editLotReceipt, lotFileError, lotFileFormatError, LOT_LIMIT, LOT_MAX_BYTES, MIB } from '../app/lot-data.ts';
 import { agencyFolderName, photoOutputName } from '../app/organizer.ts';
 import { receiptDateFromMetadata, receiptDateFromText, validReceiptDate } from '../app/receipt-date.ts';
@@ -11,6 +11,46 @@ const station = (number) => ({
   serial: `12345${number}`, datamatrix: `GTC-CAJA-${number}`,
 });
 const file = (id, name, sourcePath = '') => ({ id, name, sourcePath, kind: 'entrada', size: 1, revision: '', uploadedAt: '' });
+
+test('previous reading failures are retried without replacing a successful result with an error', () => {
+  const legacy = { version: 2, warning: 'No se pudo analizar el archivo.' };
+  const failure = { version: 3, retry: true, warning: 'No se pudo abrir la imagen para analizarla.' };
+  const success = { version: 3, match: { station: 0, size: .12 } };
+  const unmatched = { version: 3, warning: 'Etiqueta sin coincidencia clara en la boleta.' };
+  const source = file('retry', 'IMG.jpg');
+  assert(lotFileNeedsAnalysis({ ...source, observation: legacy }));
+  assert(lotFileNeedsAnalysis({ ...source, observation: failure }));
+  assert(!lotFileNeedsAnalysis({ ...source, observation: success }));
+  assert(!lotFileNeedsAnalysis({ ...source, observation: unmatched }));
+  assert(canSaveLotAnalysis(legacy, success));
+  assert(canSaveLotAnalysis(failure, success));
+  assert(!canSaveLotAnalysis(success, failure));
+  assert(!canSaveLotAnalysis(failure, { ...success, version: 2 }));
+});
+
+test('a frontal flagged for review stays pending even if only one box lacks a frontal', () => {
+  const stations = [station(1), station(2)];
+  const files = [file('known', 'CAJA 1 Fotografia Certificadora.jpg'), file('uncertain', 'IMG.jpg')];
+  const observation = { version: 3, front: true, warning: 'Falta confirmar la caja.' };
+  const plan = organizeLot(stations, files, { uncertain: observation }, {});
+  assert.equal(plan.boxes[1].certificadora, undefined);
+  assert.deepEqual(plan.pending.map(file => file.id), ['uncertain']);
+  assert.equal(plan.cable.length, 0);
+});
+
+test('unidentified photos from new analyses can be assigned manually from the pending list', () => {
+  const stations = [station(1), station(2)];
+  const files = [file('known', 'CAJA 1 Fotografia Certificadora.jpg'), file('front', 'IMG_1.jpg'), file('unidentified', 'IMG_2.jpg')];
+  const observations = { front: { version: 4, front: true }, unidentified: { version: 4 } };
+  const plan = organizeLot(stations, files, observations, {});
+  const destination = { kind: 'photo', station: 1, role: 'certificadora' };
+  assert.deepEqual(plan.pending.map(file => file.id), ['front', 'unidentified']);
+  assert.equal(plan.cable.length, 0);
+  assert(lotDestinationIsAvailable(plan, destination, 'front'));
+  const chosen = organizeLot(stations, files, observations, { front: destination, unidentified: { kind: 'cableado' } });
+  assert.equal(chosen.boxes[1].certificadora.file.id, 'front');
+  assert.equal(chosen.cable[0].file.id, 'unidentified');
+});
 
 test('a receipt table keeps each serial and DATAMATRIX in its own column', () => {
   const row = (y, cells) => cells.map(([x, str], index) => ({

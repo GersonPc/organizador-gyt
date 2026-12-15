@@ -45,7 +45,7 @@ export function createPhotoReader(stations: ParsedStation[]) {
   let ocr: Promise<Worker> | undefined;
   return {
     async read(file: File): Promise<Observation> {
-      const captured = await readExif(file, ['DateTimeOriginal']).catch(() => null);
+      const captured = await Promise.resolve().then(() => readExif(file, ['DateTimeOriginal'])).catch(() => null);
       const capturedAt = captured?.DateTimeOriginal instanceof Date ? captured.DateTimeOriginal.getTime() : undefined;
       const { canvas, context } = await drawLotPhoto(file, 2000);
       let barcodes: Awaited<ReturnType<typeof readBarcodes>> = [];
@@ -91,7 +91,7 @@ export function createPhotoReader(stations: ParsedStation[]) {
         }
         return { capturedAt, warning };
       } catch {
-        return matchedCode ? { match: matchedCode, capturedAt } : { capturedAt, warning: 'No se pudo leer el texto en la foto.' };
+        return matchedCode ? { match: matchedCode, capturedAt } : { capturedAt, retry: true, warning: 'No se pudo leer el texto en la foto.' };
       }
     },
     async close() {

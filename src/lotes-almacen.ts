@@ -4,7 +4,7 @@ import {
   LOT_API, LOT_FILE_ID, LOT_LIMIT, LOT_LIMIT_MESSAGE, LOT_MAX_BYTES, MIB, editLotReceipt, lotFileError, lotImageType, sourceFolder,
 } from '../app/lot-data.ts';
 import type { Lot, LotDataEdit, LotFile, LotPhotoCount, LotReceipt, LotSummary } from '../app/lot-data.ts';
-import { organizeSavedLot, PHOTO_ANALYSIS_VERSION, preservePhotoAssignments } from '../app/lot-analysis.ts';
+import { canSaveLotAnalysis, organizeSavedLot, PHOTO_ANALYSIS_VERSION, preservePhotoAssignments } from '../app/lot-analysis.ts';
 import type { ManualDestination, Observation } from '../app/lot-analysis.ts';
 import type { ParsedBoleta } from '../app/organizer.ts';
 import { validReceiptDate } from '../app/receipt-date.ts';
@@ -101,9 +101,10 @@ function validObservation(value: unknown): value is Observation {
     && (item.match === undefined || (item.match && validIndex(item.match.station) && Number.isFinite(item.match.size)
       && (item.match.serialSize === undefined || Number.isFinite(item.match.serialSize))
       && (item.match.inventorySize === undefined || Number.isFinite(item.match.inventorySize))))
-    && (item.version === undefined || item.version === 2 || item.version === PHOTO_ANALYSIS_VERSION)
+    && (item.version === undefined || item.version === 2 || item.version === 3 || item.version === PHOTO_ANALYSIS_VERSION)
     && (item.front === undefined || typeof item.front === 'boolean')
     && (item.cable === undefined || typeof item.cable === 'boolean')
+    && (item.retry === undefined || item.retry === true)
     && (item.capturedAt === undefined || Number.isFinite(item.capturedAt))
     && (item.warning === undefined || serialText(item.warning, 300));
 }
@@ -496,10 +497,13 @@ export class LotesAlmacen extends DurableObject<Env> {
       for (const [fileId, value] of Object.entries(data)) {
         const encoded = JSON.stringify(value);
         if (LOT_FILE_ID.test(fileId) && validObservation(value) && encoded.length <= 1200) {
-          changes += this.sql.exec(`
-            UPDATE files SET observation = ? WHERE lot_id = ? AND id = ? AND ready = 1
-            AND (observation IS NULL OR ? > COALESCE(json_extract(observation, '$.version'), 0))
-          `, encoded, id, fileId, value.version ?? 0).rowsWritten;
+          const [file] = this.sql.exec<{ observation: string | null }>(
+            'SELECT observation FROM files WHERE lot_id = ? AND id = ? AND ready = 1', id, fileId,
+          ).toArray();
+          const previous = file?.observation ? JSON.parse(file.observation) as Observation : undefined;
+          if (file && canSaveLotAnalysis(previous, value)) {
+            changes += this.sql.exec('UPDATE files SET observation = ? WHERE lot_id = ? AND id = ?', encoded, id, fileId).rowsWritten;
+          }
         }
       }
       if (changes) this.touch(id);

@@ -10,15 +10,17 @@ export type Destination =
   | { kind: 'photo'; station: number; role: LotPhotoRole }
   | { kind: DocumentRole | 'cableado' | 'omit' };
 export type ManualDestination = Destination | { kind: 'frontalMultiple'; stations: number[]; order?: number };
-export const PHOTO_ANALYSIS_VERSION = 3;
+const REVIEW_UNIDENTIFIED_PHOTOS_SINCE = 4;
+export const PHOTO_ANALYSIS_VERSION = 4;
 export type Observation = {
-  version?: 2 | typeof PHOTO_ANALYSIS_VERSION;
+  version?: 2 | 3 | typeof PHOTO_ANALYSIS_VERSION;
   destination?: Destination;
   match?: { station: number; size: number; serialSize?: number; inventorySize?: number };
   front?: boolean;
   cable?: boolean;
   capturedAt?: number;
   warning?: string;
+  retry?: true;
 };
 export type Assignment = { file: LotFile; note?: string; reused?: true };
 const DETAIL_SIZE = 0.085;
@@ -31,6 +33,25 @@ export function normalizeText(text: string) {
 const compact = (text: string) => normalizeText(text).replace(/[^A-Z0-9]/g, '');
 export function isLotPhoto(name: string) {
   return Boolean(lotImageType(name));
+}
+
+export function isRetryableAnalysis(info?: Observation) {
+  return info?.retry === true || info?.warning === 'No se pudo analizar el archivo.'
+    || info?.warning === 'No se pudo leer el texto en la foto.';
+}
+
+export function lotFileNeedsAnalysis(file: LotFile) {
+  const info = file.observation;
+  if (!info || isRetryableAnalysis(info)) return true;
+  if (!isLotPhoto(file.name)) return false;
+  return info.version === undefined || (info.version === 2 && !file.assignment && !info.destination && !info.match && !info.front && !info.cable && !info.warning);
+}
+
+export function canSaveLotAnalysis(previous: Observation | undefined, next: Observation) {
+  if (!previous) return true;
+  const versionChange = (next.version ?? 0) - (previous.version ?? 0);
+  if (isRetryableAnalysis(previous)) return versionChange > 0 || (versionChange === 0 && !isRetryableAnalysis(next));
+  return versionChange > 0 && !isRetryableAnalysis(next);
 }
 
 export function looksLikeCertifierFront(text: string) {
@@ -212,7 +233,7 @@ export function organizeLot(
   // closer to a single station than to the other stations with known labels.
   const timedFronts = remaining().flatMap((file) => {
     const info = observations[file.id];
-    if (!info?.front || !info.capturedAt || classified.get(file.id)) return [];
+    if (!info?.front || !info.capturedAt || info.warning || classified.get(file.id)) return [];
     const distances = boxes.flatMap((box, index) => {
       const times = [box.serie, box.ubicacion, box.inventario, box.ubicacionInventario].flatMap((entry) => {
         const time = entry && observations[entry.file.id]?.capturedAt;
@@ -229,10 +250,12 @@ export function organizeLot(
   }
 
   const unattachedFronts = remaining().filter(({ id }) => observations[id]?.front && !classified.get(id));
+  const frontsNeedReview = unattachedFronts.some(({ id }) => observations[id].warning
+    || (observations[id].version ?? 0) >= REVIEW_UNIDENTIFIED_PHOTOS_SINCE);
   const openFronts = boxes.flatMap((box, index) => box.certificadora ? [] : [index]);
-  if (unattachedFronts.length === 1 && openFronts.length === 1) {
+  if (!frontsNeedReview && unattachedFronts.length === 1 && openFronts.length === 1) {
     assign(unattachedFronts[0], { kind: 'photo', station: openFronts[0], role: 'certificadora' }, 'Única vista frontal disponible');
-  } else if (unattachedFronts.length < openFronts.length) {
+  } else if (!frontsNeedReview && unattachedFronts.length < openFronts.length) {
     const sample = unattachedFronts.length === 1 ? unattachedFronts[0]
       : boxes.find(({ certificadora }) => certificadora && !overrides[certificadora.file.id])?.certificadora?.file;
     // General fronts can be reused when they are short. Never copy a serial or location photo.
@@ -247,7 +270,9 @@ export function organizeLot(
     const info = observations[file.id];
     if (!isLotPhoto(file.name) || classified.get(file.id) || !info || info.front || info.match) continue;
     if (info.cable) assign(file, { kind: 'cableado' }, 'Detectada por el contenido de la foto');
-    else if (!info.warning && !namedPhotoRole(normalizeText(file.name.replace(/\.[^.]+$/, '')))) {
+    // Keep the wiring assignments already shown in lots analyzed under the previous rule.
+    else if ((info.version ?? 0) < REVIEW_UNIDENTIFIED_PHOTOS_SINCE && !info.warning
+      && !namedPhotoRole(normalizeText(file.name.replace(/\.[^.]+$/, '')))) {
       assign(file, { kind: 'cableado' }, 'Clasificada por descarte');
     }
   }

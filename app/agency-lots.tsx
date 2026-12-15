@@ -5,7 +5,7 @@ import type { DragEvent, FormEvent } from 'react';
 import { DOCUMENT_SLOTS, blankDocuments } from './documents';
 import { downloadArchive } from './download-archive';
 import { createLot, getLotFile, getLots, loadLot, LotRequestError, removeLot, removeLotFile, signInLot, signOutLot, storeLotAnalysis, storeLotAssignment, storeLotData, storeLotPhotoCount, storeLotReceiptDate, uploadLotFile } from './lot-client';
-import { documentDestination, isLotPhoto, lotDestinationIsAvailable, namedDestination, organizeSavedLot, PHOTO_ANALYSIS_VERSION } from './lot-analysis';
+import { documentDestination, isLotPhoto, isRetryableAnalysis, lotDestinationIsAvailable, lotFileNeedsAnalysis, namedDestination, organizeSavedLot, PHOTO_ANALYSIS_VERSION } from './lot-analysis';
 import type { Assignment, Destination, ManualDestination, Observation } from './lot-analysis';
 import { LOT_DOCUMENT_MAX, LOT_FILE_ID, LOT_INPUT_ACCEPT, LOT_LIMIT, LOT_LIMIT_MESSAGE, LOT_MAX_BYTES, LOT_PHOTO_MAX, MIB, lotFileError, lotFileFormatError, photoStationIndices } from './lot-data';
 import type { Lot, LotDataEdit, LotFile, LotStatus, LotSummary } from './lot-data';
@@ -266,6 +266,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [postDownload, setPostDownload] = useState<number>();
+  const [reloadForAnalysis, setReloadForAnalysis] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [preview, setPreview] = useState<{ name: string; url?: string; original?: string; error?: string }>();
   const [frontPicker, setFrontPicker] = useState<{ file: LotFile; stations: number[] }>();
@@ -316,24 +317,43 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
     if (!active()) return;
     setReceipt(lot);
     const stations = photoStationIndices(lot).map((index) => lot.stations[index]);
-    const pending = lot.files.filter((source) => {
-      const info = source.observation;
-      if (!info) return true;
-      if (!isLotPhoto(source.name) || info.version === PHOTO_ANALYSIS_VERSION) return false;
-      return info.version === undefined || (!source.assignment && !info.destination && !info.match && !info.front && !info.cable && !info.warning);
-    });
-    const findings: Record<string, Observation> = {};
+    const pending = lot.files.filter(lotFileNeedsAnalysis);
+    let findings: Record<string, Observation> = {};
+    let hasSavedFindings = false;
     const unavailable: string[] = [];
+    let readerUnavailable = false;
     let reader: ReturnType<typeof import('./lot-photo-reader')['createPhotoReader']> | undefined;
+
+    async function saveFindings() {
+      if (!active() || !Object.keys(findings).length) return;
+      await storeLotAnalysis(id, findings);
+      findings = {};
+      hasSavedFindings = true;
+    }
+
+    async function record(fileId: string, observation: Observation) {
+      findings[fileId] = { ...observation, version: PHOTO_ANALYSIS_VERSION };
+      if (Object.keys(findings).length >= 8) await saveFindings();
+    }
+
     try {
       for (const [index, source] of pending.entries()) {
         if (!active()) return;
         setBusy(`Analizando archivo ${index + 1} de ${pending.length}…`);
         const explicit = namedDestination(source, stations);
         if (explicit) {
-          findings[source.id] = { destination: explicit, version: PHOTO_ANALYSIS_VERSION };
+          await record(source.id, { destination: explicit });
           continue;
         }
+        const photo = isLotPhoto(source.name);
+        if (photo && !reader && !readerUnavailable) {
+          try {
+            reader = (await import('./lot-photo-reader')).createPhotoReader(stations);
+          } catch {
+            readerUnavailable = true;
+          }
+        }
+        if (photo && readerUnavailable) continue;
         let file: File;
         try {
           file = await getLotFile(id, source);
@@ -342,34 +362,39 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
           unavailable.push(source.name);
           continue;
         }
+        let observation: Observation;
         try {
-          if (isLotPhoto(source.name)) {
-            reader ??= (await import('./lot-photo-reader')).createPhotoReader(stations);
+          if (photo && reader) {
             const fresh = await reader.read(file);
-            findings[source.id] = {
+            observation = {
               ...fresh,
               ...(source.observation?.match && !fresh.match && !fresh.destination ? { match: source.observation.match } : {}),
-              version: PHOTO_ANALYSIS_VERSION,
             };
           } else {
             const text = await readPdfText(file, 1);
             const role = documentDestination(text);
-            findings[source.id] = role ? { destination: { kind: role } } : { warning: 'No se identificó el tipo de documento.' };
+            observation = role ? { destination: { kind: role } } : { warning: 'No se identificó el tipo de documento.' };
           }
         } catch {
-          findings[source.id] = { ...(source.observation || {}), warning: 'No se pudo analizar el archivo.', version: 2 };
+          observation = { retry: true, warning: photo ? 'No se pudo abrir la imagen para analizarla.' : 'No se pudo analizar el archivo.' };
         }
+        await record(source.id, observation);
       }
     } finally {
-      await reader?.close();
+      await reader?.close().catch(() => undefined);
     }
-    if (active() && Object.keys(findings).length) {
-      await storeLotAnalysis(id, findings);
-      lot = await loadLot(id);
-    }
+    if (!active()) return;
+    await saveFindings();
+    if (hasSavedFindings) lot = await loadLot(id);
     const updated = await recoverReceiptDate(lot, active);
-    if (active()) setReceipt(updated);
-    if (active() && unavailable.length) setError(`No se pudieron cargar para análisis: ${unavailable.join(', ')}. Puedes intentar actualizar los archivos.`);
+    if (!active()) return;
+    setReceipt(updated);
+    setReloadForAnalysis(readerUnavailable);
+    const issues = [
+      readerUnavailable && 'No se pudo cargar el analizador de fotos. Recarga la página para analizar los archivos guardados.',
+      unavailable.length && `No se pudieron cargar para el análisis: ${unavailable.join(', ')}. Puedes volver a intentarlo.`,
+    ].filter(Boolean);
+    if (issues.length) setError(issues.join('\n'));
   }
 
   useEffect(() => {
@@ -407,6 +432,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
   const needed = plan.roles.reduce((sum, roles) => sum + roles.length, 0);
   const archiveName = receipt ? agencyFolderName(receipt.agencyCode, receipt.agencyName) : '';
   const hasResult = sources.length > 0;
+  const analysisAction = reloadForAnalysis ? 'Recargar para reintentar' : sources.some((file) => isRetryableAnalysis(file.observation)) ? 'Reintentar análisis' : 'Actualizar archivos';
   const otherStations = receipt?.stations.flatMap((station, index) => stationIndices.includes(index) ? [] : [{ station, index }]) ?? [];
   const frontLabels = stations.map((station, index) => {
     const reused = plan.boxes[index].certificadora?.reused;
@@ -511,7 +537,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
       added ? `${added} archivo${added === 1 ? ' guardado' : 's guardados'}.` : '',
       duplicates ? `${duplicates} foto${duplicates === 1 ? ' duplicada omitida' : 's duplicadas omitidas'}.` : '',
     ].filter(Boolean).join(' '));
-    if (errors.length) setError(errors.join('\n'));
+    if (errors.length) setError((previous) => [previous, ...errors].filter(Boolean).join('\n'));
   }
 
   async function showPreview(file: LotFile) {
@@ -617,7 +643,10 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
         <div className="mt-3 grid gap-3">
           <LotAgencyEditor agencyCode={receipt.agencyCode} agencyName={receipt.agencyName} revision={receipt.revision} busy={Boolean(busy)}
             onSave={(fields, revision) => saveData({ kind: 'agency', fields }, revision)} />
-          <button type="button" className={`${button} justify-self-start`} disabled={Boolean(busy)} onClick={() => run('Actualizando…', async () => { await analyze(await loadLot(id)); })}>Actualizar archivos</button>
+          <button type="button" className={`${button} justify-self-start`} disabled={Boolean(busy)} onClick={() => {
+            if (reloadForAnalysis) window.location.reload();
+            else void run('Actualizando…', async () => { await analyze(await loadLot(id)); });
+          }}>{analysisAction}</button>
         </div>
       </section>
 
@@ -702,7 +731,8 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
                 <li key={source.id} className="grid min-w-0 items-start gap-2 py-3 text-sm sm:grid-cols-[1fr_minmax(12rem,18rem)_auto]">
                   <div className="min-w-0">
                     <strong className="break-all">{photo ? <button type="button" className="text-left underline" onClick={() => void showPreview(source)}>{source.name}</button> : source.name}</strong>
-                    <p className={muted}>{assigned.get(source.id)?.join(' / ') || (manual?.kind === 'omit' ? 'Omitido' : facts[source.id]?.warning || 'Pendiente de asignar')}</p>
+                    <p className={muted}>{assigned.get(source.id)?.join(' / ') || (manual?.kind === 'omit' ? 'Omitido'
+                      : facts[source.id]?.warning || (facts[source.id]?.front ? 'Vista frontal sin caja confirmada' : 'Pendiente de asignar'))}</p>
                   </div>
                   <div className="grid min-w-0 gap-1">
                     <select className={field} aria-label={`Destino de ${source.name}`} disabled={Boolean(busy)} value={destinationValue(manual)} onChange={(event) => {
