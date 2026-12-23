@@ -341,3 +341,18 @@ test('numbered files from the manual organizer activate and retain the inventory
   assert.equal(result.boxes[0].inventario.file.id, detail.id);
   assert.equal(result.boxes[0].ubicacionInventario.file.id, location.id);
 });
+
+test('screens stay out of ZIP sources and can be recovered manually', () => {
+  const files = [file('a','Screenshot_20261222.png'), file('b','Captura de pantalla 1.png'), file('c','IMG.jpg')];
+  const facts = { c: { version: 5, destination: { kind: 'pantalla' } } };
+  const plan = organizeLot([], files, facts, {});
+  assert.equal(plan.screens.length, 3);
+  assert.equal(plan.pending.length + plan.cable.length + Object.keys(plan.documents).length, 0);
+  const recovered = organizeLot([], files, facts, { c: { kind: 'cableado' } });
+  assert.equal(recovered.screens.length, 2);
+  assert.equal(recovered.cable[0].file.id, 'c');
+  const old = { ...files[2], observation: { version: 4 } };
+  assert(lotFileNeedsAnalysis(old));
+  assert(!lotFileNeedsAnalysis({ ...old, assignment: { kind: 'cableado' } }));
+  assert(!lotFileNeedsAnalysis({ ...old, observation: { version: 5 } }));
+});

@@ -91,7 +91,7 @@ function validAssignment(value: unknown): value is ManualDestination {
   if (item.kind === 'photo') return validIndex(item.station) && ['certificadora', 'serie', 'ubicacion', 'inventario', 'ubicacionInventario'].includes(item.role ?? '');
   if (item.kind === 'frontalMultiple') return Array.isArray(item.stations) && item.stations.length >= 2
     && item.stations.length <= 200 && item.stations.every(validIndex) && new Set(item.stations).size === item.stations.length;
-  return item.kind !== undefined && ['boleta', 'informe', 'word', 'cableado', 'omit'].includes(item.kind);
+  return item.kind !== undefined && ['boleta', 'informe', 'word', 'cableado', 'pantalla', 'omit'].includes(item.kind);
 }
 
 function validObservation(value: unknown): value is Observation {
@@ -101,7 +101,7 @@ function validObservation(value: unknown): value is Observation {
     && (item.match === undefined || (item.match && validIndex(item.match.station) && Number.isFinite(item.match.size)
       && (item.match.serialSize === undefined || Number.isFinite(item.match.serialSize))
       && (item.match.inventorySize === undefined || Number.isFinite(item.match.inventorySize))))
-    && (item.version === undefined || item.version === 2 || item.version === 3 || item.version === PHOTO_ANALYSIS_VERSION)
+    && (item.version === undefined || item.version === 2 || item.version === 3 || item.version === 4 || item.version === PHOTO_ANALYSIS_VERSION)
     && (item.front === undefined || typeof item.front === 'boolean')
     && (item.cable === undefined || typeof item.cable === 'boolean')
     && (item.retry === undefined || item.retry === true)

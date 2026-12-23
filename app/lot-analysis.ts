@@ -8,12 +8,12 @@ import type { ParsedStation, RequiredPhotoRole } from './organizer.ts';
 export type LotPhotoRole = RequiredPhotoRole;
 export type Destination =
   | { kind: 'photo'; station: number; role: LotPhotoRole }
-  | { kind: DocumentRole | 'cableado' | 'omit' };
+  | { kind: DocumentRole | 'cableado' | 'pantalla' | 'omit' };
 export type ManualDestination = Destination | { kind: 'frontalMultiple'; stations: number[]; order?: number };
 const REVIEW_UNIDENTIFIED_PHOTOS_SINCE = 4;
-export const PHOTO_ANALYSIS_VERSION = 4;
+export const PHOTO_ANALYSIS_VERSION = 5;
 export type Observation = {
-  version?: 2 | 3 | typeof PHOTO_ANALYSIS_VERSION;
+  version?: 2 | 3 | 4 | typeof PHOTO_ANALYSIS_VERSION;
   destination?: Destination;
   match?: { station: number; size: number; serialSize?: number; inventorySize?: number };
   front?: boolean;
@@ -44,7 +44,7 @@ export function lotFileNeedsAnalysis(file: LotFile) {
   const info = file.observation;
   if (!info || isRetryableAnalysis(info)) return true;
   if (!isLotPhoto(file.name)) return false;
-  return info.version === undefined || (info.version === 2 && !file.assignment && !info.destination && !info.match && !info.front && !info.cable && !info.warning);
+  return info.version === undefined || ((info.version === 2 || info.version === 4) && !file.assignment && !info.destination && !info.match && !info.front && !info.cable && !info.warning);
 }
 
 export function canSaveLotAnalysis(previous: Observation | undefined, next: Observation) {
@@ -87,6 +87,7 @@ export function namedDestination(file: LotFile, stations: ParsedStation[]): Dest
     if (role) return { kind: role };
     return;
   }
+  if (/^(?:SCREEN[ _-]?SHOT|SCREEN[ _-]?CAPTURE|CAPTURA[ _-]+DE[ _-]+PANTALLA|FOTO[ _-]+DE[ _-]+MONITOR)(?:[^A-Z]|$)/.test(name)) return { kind: 'pantalla' };
   if (/\bCABLEADO\b/.test(`${name} ${sourcePath}`)) return { kind: 'cableado' };
   const role = namedPhotoRole(name);
   if (role) {
@@ -134,6 +135,7 @@ export function organizeLot(
 ) {
   const boxes = stations.map((): Partial<Record<LotPhotoRole, Assignment>> => ({}));
   const documents: Partial<Record<DocumentRole, Assignment>> = {};
+  const screens: Assignment[] = [];
   const cable: Assignment[] = [];
   const used = new Set<string>();
   const warnings: string[] = [];
@@ -169,6 +171,8 @@ export function organizeLot(
       box[destination.role] = { file, note, reused };
     } else if (kind === 'cableado') {
       cable.push({ file, note });
+    } else if (kind === 'pantalla') {
+      screens.push({ file });
     } else if (kind !== 'omit') {
       if (documents[kind]) return false;
       documents[kind] = { file, note };
@@ -285,11 +289,11 @@ export function organizeLot(
   if (reused.length) warnings.push(`${REUSED_FRONT_NOTE} en ${reused.join(', ')}.`);
   const pending = files.filter(({ id }) => !used.has(id));
   if (pending.length) warnings.push(`${pending.length} archivo${pending.length === 1 ? ' pendiente de asignar' : 's pendientes de asignar'}.`);
-  return { boxes, roles, cable, documents, warnings, pending };
+  return { boxes, roles, screens, cable, documents, warnings, pending };
 }
 
 export function lotDestinationIsAvailable(plan: ReturnType<typeof organizeLot>, target: Destination, fileId: string) {
-  if (target.kind === 'omit' || target.kind === 'cableado') return true;
+  if (target.kind === 'pantalla' || target.kind === 'omit' || target.kind === 'cableado') return true;
   if (target.kind === 'photo') {
     if (!plan.roles[target.station]?.includes(target.role)) return false;
     const entry = plan.boxes[target.station][target.role];

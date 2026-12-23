@@ -1,3 +1,4 @@
+import { hasCablePath, hasDisplay, screenText, SIDE } from './lot-visual';
 import { parse as readExif } from 'exifr';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import barcodeWasm from 'zxing-wasm/reader/zxing_reader.wasm?url';
@@ -22,23 +23,12 @@ async function setupOcr() {
   return worker;
 }
 
-// A dark blue background is one of the visual signals for wiring photos.
-function hasWiringColors(canvas: HTMLCanvasElement) {
-  const thumbnail = document.createElement('canvas');
-  thumbnail.width = 48;
-  thumbnail.height = 48;
-  const ctx = thumbnail.getContext('2d');
-  if (!ctx) return false;
-  ctx.drawImage(canvas, 0, 0, 48, 48);
-  const { data } = ctx.getImageData(0, 0, 48, 48);
-  let blue = 0;
-  let dark = 0;
-  for (let index = 0; index < data.length; index += 4) {
-    const [r, g, b] = data.subarray(index, index + 3);
-    if (b >= r + 24 && b >= g + 9 && b < 180) blue++;
-    if ((r + g + b) / 3 < 90) dark++;
-  }
-  return blue >= 0.22 * 48 * 48 && dark >= 0.28 * 48 * 48;
+function thumbnail(canvas: HTMLCanvasElement) {
+  const image = document.createElement('canvas');
+  image.width = image.height = SIDE;
+  const ctx = image.getContext('2d')!;
+  ctx.drawImage(canvas, 0, 0, SIDE, SIDE);
+  return ctx.getImageData(0, 0, SIDE, SIDE).data;
 }
 
 export function createPhotoReader(stations: ParsedStation[]) {
@@ -86,7 +76,9 @@ export function createPhotoReader(stations: ParsedStation[]) {
         const looksLikeLabel = barcodes.length > 0 || /\b(?:GTC[A-Z0-9-]*|TECNASA|DATAMATRIX|SERIE)\b/.test(text);
         if (looksLikeLabel) return { capturedAt, warning: 'Etiqueta sin coincidencia clara en la boleta.' };
         if (looksLikeCertifierFront(text)) return { capturedAt, front: true };
-        if (/\b(?:CABLEADO|TOMA\s+DE\s+RED|PUERTO\s+DE\s+RED|CAT\s*6)\b/.test(text) || hasWiringColors(canvas)) {
+        const pixels = thumbnail(canvas);
+        if (screenText(text) || hasDisplay(pixels, evidence.length)) return { destination: { kind: 'pantalla' }, capturedAt };
+        if (/\b(?:CABLEADO|TOMA\s+DE\s+RED|PUERTO\s+DE\s+RED|RJ[ -]?45|CAT\s*[56][AE]?)\b/.test(text) || hasCablePath(pixels)) {
           return { capturedAt, cable: true };
         }
         return { capturedAt, warning };

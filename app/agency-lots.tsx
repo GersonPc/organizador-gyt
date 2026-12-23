@@ -445,6 +445,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
     }))),
     ...DOCUMENT_SLOTS.map(({ role, label }) => ({ target: { kind: role } as const, label })),
     { target: { kind: 'cableado' } as const, label: 'Estado de cableado' },
+    { target: { kind: 'pantalla' } as const, label: 'Pantalla · excluir del ZIP' },
     { target: { kind: 'omit' } as const, label: 'Omitir del ZIP' },
   ];
 
@@ -509,6 +510,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
       if (entry) describe(entry.file, `${stations[index].label} · ${role === 'certificadora' ? 'Vista frontal' : photoRoleLabel(role, plan.roles[index].length === 5)}`);
     }
   }
+  for (const entry of plan.screens) describe(entry.file, 'Pantalla excluida del ZIP');
   for (const entry of plan.cable) describe(entry.file, 'Estado de cableado');
   for (const { role, label } of DOCUMENT_SLOTS) {
     const entry = plan.documents[role];
@@ -693,6 +695,11 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
             </ol> : <p className={muted}>Sin fotos identificadas.</p>}
           </article>
           <article className="min-w-0 rounded-xl border border-[#e5e1d9] p-3">
+            <h3 className="font-black">Pantallas descartadas ({plan.screens.length})</h3>
+            <p className={muted}>Se excluyen del ZIP. Puedes reasignarlas en «Revisar archivos».</p>
+            <ul className="mt-2 space-y-1 text-sm">{plan.screens.map(entry => <li key={entry.file.id}>{renderedFile(entry)}</li>)}</ul>
+          </article>
+          <article className="min-w-0 rounded-xl border border-[#e5e1d9] p-3">
             <h3 className="font-black">Documentos</h3>
             <dl className="mt-2 grid gap-2 text-sm">{DOCUMENT_SLOTS.map(({ role, label }) => <div key={role}>
               <dt className="font-semibold">{label}</dt><dd>{renderedFile(plan.documents[role])}</dd>
@@ -724,7 +731,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
               const choices = destinations.filter(({ target }) => {
                 if (!lotDestinationIsAvailable(plan, target, source.id)) return false;
                 if (target.kind === 'omit') return true;
-                if (target.kind === 'photo' || target.kind === 'cableado') return photo;
+                if (target.kind === 'photo' || target.kind === 'pantalla' || target.kind === 'cableado') return photo;
                 return !lotFileFormatError(target.kind, source.name);
               });
               return (
