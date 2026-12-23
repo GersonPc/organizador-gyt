@@ -200,3 +200,31 @@ label:has(> input[type="file"]:focus-visible) {
   background: #ffd5de;
   color: #172033;
 }
+
+.transfer-fill {
+  min-width: 8px;
+  background: linear-gradient(100deg, #b91435, #d7193f 35%, #f55773 50%, #d7193f 65%, #b91435);
+  background-size: 240% 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .transfer-fill {
+    transition: width 220ms ease-out;
+    animation: transfer-glow 2.2s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes transfer-glow {
+  to { background-position: 100% 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [role="progressbar"]:not([aria-valuenow]) .transfer-fill {
+    min-width: 24%;
+    animation: transfer-start 1.4s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes transfer-start {
+  to { transform: translateX(315%); }
+}

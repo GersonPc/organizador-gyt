@@ -1,6 +1,7 @@
 'use client';
 
 import { ChangeEvent, DragEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { TransferBar, showCompletion } from './transfer-bar';
 import AgencyLots from './agency-lots';
 import { downloadArchive } from './download-archive';
 import { readReceipt } from './receipt';
@@ -381,11 +382,11 @@ export default function Home() {
     setReviewOpen(false);
     setGenerating(true);
     setProgress(0);
-    setMessage('Preparando el ZIP sin modificar los archivos originales…');
+    setMessage('');
     try {
       await downloadArchive(outputName, stations, cableFiles, documents, setProgress);
       setProgress(100);
-      setMessage('ZIP generado correctamente, con las fotografías en la carpeta de cada caja. Los archivos conservaron su contenido original y los documentos adjuntos conservaron sus nombres.');
+      await showCompletion();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'No fue posible generar el ZIP. Revisa los archivos e inténtalo nuevamente.');
     } finally {
@@ -667,7 +668,7 @@ export default function Home() {
 
         {pdfFile && !parsing && (
           <section className="sticky bottom-4 z-20 mt-7 rounded-[22px] border border-[#c9c7c0] bg-white/95 p-4 shadow-[0_18px_55px_rgba(23,32,51,0.16)] backdrop-blur sm:p-5">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+            {generating ? <TransferBar value={progress} /> : <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <div className="min-w-0">
                 <p className="hidden text-xs font-black uppercase tracking-[0.12em] text-[#8a909c] sm:block">3 · Descargar</p>
                 <p className="mt-1 truncate font-black">{outputName}.zip</p>
@@ -678,9 +679,9 @@ export default function Home() {
                 </div>
               </div>
               <button type="button" disabled={!canGenerate || generating} onClick={() => generateZip()} className="shrink-0 rounded-xl bg-[#d7193f] px-6 py-3.5 text-sm font-black text-white shadow-[0_8px_22px_rgba(215,25,63,0.25)] transition hover:bg-[#b91435] disabled:cursor-not-allowed disabled:bg-[#b8b5ae] disabled:shadow-none">
-                {generating ? `Generando ${progress}%` : 'Descargar ZIP ordenado'}
+                Descargar ZIP ordenado
               </button>
-            </div>
+            </div>}
           </section>
         )}
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { TransferBar, showCompletion } from './transfer-bar';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, FormEvent } from 'react';
 import { DOCUMENT_SLOTS, blankDocuments } from './documents';
@@ -89,7 +90,7 @@ function UploadArea({ label, text, accept, busy, multiple, onFiles }: {
         if (files.length) onFiles(Promise.resolve(files));
       }} />
       <div className="flex items-center gap-4">
-        <span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white text-xl font-black shadow-sm">{busy ? '…' : '↑'}</span>
+        <span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white text-xl font-black shadow-sm">↑</span>
         <div className="min-w-0">
           <span className="block font-bold">{label}</span>
           <span className={`mt-1 block ${muted}`}>{text}</span>
@@ -218,11 +219,11 @@ function sizeInMb(bytes: number) {
 }
 
 function NewLot({ full }: { full: boolean }) {
-  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<number>();
   const [error, setError] = useState('');
 
   async function start(input: Promise<PickedFile[]>) {
-    setBusy(true);
+    setProgress(0);
     setError('');
     try {
       const picked = await input;
@@ -232,12 +233,15 @@ function NewLot({ full }: { full: boolean }) {
       if (validation) throw new Error(validation);
       const receipt = await readReceipt(file).catch(() => { throw new Error('No se pudo leer el PDF de la boleta.'); });
       if (!receipt.stations.length) throw new Error('No se detectaron cajas en este PDF. Usa la boleta que contiene la tabla de estaciones.');
+      setProgress(65);
       const { id } = await createLot(receipt, file.name);
+      setProgress(100);
+      await showCompletion();
       window.location.hash = `lotes/${id}`;
     } catch (error) {
       setError(errorMessage(error));
     } finally {
-      setBusy(false);
+      setProgress(undefined);
     }
   }
 
@@ -248,7 +252,7 @@ function NewLot({ full }: { full: boolean }) {
         <p className={`mt-2 ${muted}`}>La boleta identifica la agencia y las cajas.</p>
       </div>
       <div>
-        {full ? <p className={muted}>{LOT_LIMIT_MESSAGE}</p> : <UploadArea label="Boleta de Servicio de agencia" text={busy ? 'Leyendo y guardando la boleta…' : 'Selecciona o arrastra el PDF de referencia'} accept=".pdf,application/pdf" busy={busy} onFiles={start} />}
+        {full ? <p className={muted}>{LOT_LIMIT_MESSAGE}</p> : progress !== undefined ? <TransferBar value={progress} /> : <UploadArea label="Boleta de Servicio de agencia" text="Selecciona o arrastra el PDF de referencia" accept=".pdf,application/pdf" busy={false} onFiles={start} />}
         {error && <p role="alert" className="mt-3 text-sm font-semibold text-[#b91435]">{error}</p>}
       </div>
     </section>
@@ -262,7 +266,7 @@ function destinationValue(destination: ManualDestination | undefined) {
 
 function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () => void }) {
   const [receipt, setReceipt] = useState<Lot>();
-  const [busy, setBusy] = useState('');
+  const [busy, setBusy] = useState<string | { progress: number }>('Abriendo lote…');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [postDownload, setPostDownload] = useState<number>();
@@ -280,7 +284,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
   const sources = useMemo(() => receipt?.files || [], [receipt]);
   const { stations, stationIndices, plan, facts, overrides, warnings, status } = useMemo(() => organizeSavedLot(receipt), [receipt]);
 
-  async function run(label: string, task: () => Promise<void>) {
+  async function run(label: string | { progress: number }, task: () => Promise<void>) {
     setBusy(label);
     setMessage('');
     setError('');
@@ -313,7 +317,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
     return lot;
   }
 
-  async function analyze(lot: Lot, active = () => true) {
+  async function analyze(lot: Lot, active = () => true, start = 0) {
     if (!active()) return;
     setReceipt(lot);
     const stations = photoStationIndices(lot).map((index) => lot.stations[index]);
@@ -339,7 +343,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
     try {
       for (const [index, source] of pending.entries()) {
         if (!active()) return;
-        setBusy(`Analizando archivo ${index + 1} de ${pending.length}…`);
+        setBusy({ progress: start + (97 - start) * index / pending.length });
         const explicit = namedDestination(source, stations);
         if (explicit) {
           await record(source.id, { destination: explicit });
@@ -390,6 +394,10 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
     if (!active()) return;
     setReceipt(updated);
     setReloadForAnalysis(readerUnavailable);
+    if (pending.length && !start && !readerUnavailable && !unavailable.length) {
+      setBusy({ progress: 100 });
+      await showCompletion();
+    }
     const issues = [
       readerUnavailable && 'No se pudo cargar el analizador de fotos. Recarga la página para analizar los archivos guardados.',
       unavailable.length && `No se pudieron cargar para el análisis: ${unavailable.join(', ')}. Puedes volver a intentarlo.`,
@@ -399,7 +407,8 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
 
   useEffect(() => {
     let open = true;
-    setBusy('Abriendo lote…');
+    const urls = previewUrls.current;
+    const requests = previewRequest;
     void loadLot(id).then((lot) => analyze(lot, () => open))
       .catch((error) => {
         if (!open) return;
@@ -409,9 +418,9 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
       .finally(() => { if (open) setBusy(''); });
     return () => {
       open = false;
-      previewRequest.current++;
-      for (const url of previewUrls.current) URL.revokeObjectURL(url);
-      previewUrls.current.clear();
+      requests.current++;
+      for (const url of urls) URL.revokeObjectURL(url);
+      urls.clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -522,23 +531,23 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
     if (!receipt || !picked.length) return;
     const errors: string[] = [];
     let added = 0;
-    let duplicates = 0;
+    setBusy({ progress: 0 });
     for (const [index, { file, sourcePath }] of picked.entries()) {
       if (file.name.startsWith('.') || file.name === 'Thumbs.db') continue;
-      setBusy(`Guardando archivo ${index + 1} de ${picked.length}…`);
+
       try {
         if (await uploadLotFile(id, file, sourcePath)) added++;
-        else duplicates++;
       } catch (error) {
         if (error instanceof LotRequestError && error.status === 401) throw error;
         errors.push(`${file.name}. ${errorMessage(error)}`);
       }
+      setBusy({ progress: 60 * (index + 1) / picked.length });
     }
-    if (added) await analyze(await loadLot(id));
-    setMessage([
-      added ? `${added} archivo${added === 1 ? ' guardado' : 's guardados'}.` : '',
-      duplicates ? `${duplicates} foto${duplicates === 1 ? ' duplicada omitida' : 's duplicadas omitidas'}.` : '',
-    ].filter(Boolean).join(' '));
+    if (added) await analyze(await loadLot(id), undefined, 60);
+    if (!errors.length) {
+      setBusy({ progress: 100 });
+      await showCompletion();
+    }
     if (errors.length) setError((previous) => [previous, ...errors].filter(Boolean).join('\n'));
   }
 
@@ -584,14 +593,16 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
       throw new Error('El lote cambió. Revisa el resultado actualizado antes de descargar.');
     }
     const contents = new Map<string, File>();
+    const entries = [...plan.boxes.flatMap(box => Object.values(box)), ...Object.values(plan.documents), ...plan.cable];
+    const total = new Set(entries.flatMap(entry => entry ? [entry.file.id] : [])).size;
     async function contentsFor(entry?: Assignment) {
       if (!entry) return null;
       const key = entry.file.id;
       let file = contents.get(key);
       if (!file) {
-        setBusy(`Preparando ${entry.file.name}…`);
         file = await getLotFile(id, entry.file);
         contents.set(key, file);
+        setBusy({ progress: 85 * contents.size / total });
       }
       return file;
     }
@@ -613,8 +624,9 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
       const file = await contentsFor(entry);
       if (file) cable.push(file);
     }
-    await downloadArchive(archiveName, output, cable, documents, (percent) => setBusy(`Generando ZIP ${percent}%…`), 'ESTADO CABLEADO');
-    setMessage('Se inició la descarga del ZIP.');
+    await downloadArchive(archiveName, output, cable, documents, (percent) => setBusy({ progress: 85 + 0.14 * percent }), 'ESTADO CABLEADO');
+    setBusy({ progress: 100 });
+    await showCompletion();
     setPostDownload(latest.revision);
     deleteRef.current?.showModal();
   }
@@ -654,9 +666,9 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
 
       <section className={card}>
         <h2 className="mb-3 text-xl font-black">2. Fotos y documentos</h2>
-        <UploadArea label="Subir fotos y archivos" text="Haz clic o arrastra aquí las fotos de certificadoras, el cableado y los documentos." accept={LOT_INPUT_ACCEPT} multiple busy={Boolean(busy)} onFiles={(files) => run('Leyendo archivos…', () => addFiles(files))} />
+        <UploadArea label="Subir fotos y archivos" text="Haz clic o arrastra aquí las fotos de certificadoras, el cableado y los documentos." accept={LOT_INPUT_ACCEPT} multiple busy={Boolean(busy)} onFiles={(files) => run({ progress: 0 }, () => addFiles(files))} />
         <p className={`mt-2 ${muted}`}>{sizeInMb(receipt.bytes)} de {sizeInMb(LOT_MAX_BYTES)} usados · {sizeInMb(LOT_PHOTO_MAX)} por foto · {sizeInMb(LOT_DOCUMENT_MAX)} por documento</p>
-        {busy && <p role="status" className="mt-3 text-sm font-semibold" aria-live="polite">{busy}</p>}
+        {typeof busy === 'string' && busy && <p role="status" className="mt-3 text-sm font-semibold" aria-live="polite">{busy}</p>}
         {error && <p role="alert" className="mt-3 whitespace-pre-line text-sm font-semibold text-[#b91435]">{error}</p>}
         {message && <p role="status" className="mt-3 text-sm font-semibold text-[#17663f]">{message}</p>}
       </section>
@@ -761,12 +773,14 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
         </details>}
       </section>}
 
-      {hasResult && <section className={`sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 shadow-lg ${card}`}>
+      {typeof busy === 'object' ? <section className={`sticky bottom-3 z-20 shadow-lg ${card}`}>
+        <TransferBar value={busy.progress} />
+      </section> : hasResult && <section className={`sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 shadow-lg ${card}`}>
         <p className="min-w-0 break-words font-bold">{archiveName}.zip</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={primary} disabled={Boolean(busy) || status === 'not-ready'} onClick={() => {
             if (status === 'review') setReviewOpen(true);
-            else void run('Preparando ZIP…', download);
+            else void run({ progress: 0 }, download);
           }}>Descargar ZIP</button>
         </div>
       </section>}
@@ -777,7 +791,7 @@ function Workspace({ id, onSessionExpired }: { id: string; onSessionExpired: () 
         <ul className="mt-3 max-h-[40vh] list-disc space-y-1 overflow-y-auto pl-5 text-sm">{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
         <div className="mt-4 flex flex-wrap justify-end gap-2">
           <button className={button} type="button" onClick={() => reviewRef.current?.close()}>Volver a revisar</button>
-          <button className={primary} type="button" onClick={() => { reviewRef.current?.close(); void run('Preparando ZIP…', download); }}>Descargar de todas formas</button>
+          <button className={primary} type="button" onClick={() => { reviewRef.current?.close(); void run({ progress: 0 }, download); }}>Descargar de todas formas</button>
         </div>
       </dialog>
 
